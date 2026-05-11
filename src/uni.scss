@@ -1,76 +1,74 @@
 /**
- * 这里是uni-app内置的常用样式变量
+ * MagicBeads — Pixel Art 设计系统令牌
  *
- * uni-app 官方扩展插件及插件市场（https://ext.dcloud.net.cn）上很多三方插件均使用了这些样式变量
- * 如果你是插件开发者，建议你使用scss预处理，并在插件代码中直接使用这些变量（无需 import 这个文件），方便用户通过搭积木的方式开发整体风格一致的App
- *
+ * 风格: Pixel Art (8-bit retro, playful, craft)
+ * 色卡: Canvas neutral + Creative pink accent
+ * 适用: 微信小程序 (UniApp Vue 3)
  */
 
-/**
- * 如果你是App开发者（插件使用者），你可以通过修改这些变量来定制自己的插件主题，实现自定义主题功能
- *
- * 如果你的项目同样使用了scss预处理，你也可以直接在你的 scss 代码中使用如下变量，同时无需 import 这个文件
- */
+// ===== 品牌色 =====
+$mb-primary: #18181B;
+$mb-on-primary: #FFFFFF;
+$mb-accent: #EC4899;
+$mb-accent-light: #F9A8D4;
+$mb-accent-dark: #BE185D;
 
-/* 颜色变量 */
+// ===== 语义色 =====
+$mb-success: #22C55E;
+$mb-warning: #F59E0B;
+$mb-error: #DC2626;
 
-/* 行为相关颜色 */
-$uni-color-primary: #007aff;
-$uni-color-success: #4cd964;
-$uni-color-warning: #f0ad4e;
-$uni-color-error: #dd524d;
+// ===== 中性色 =====
+$mb-bg: #FAFAFA;
+$mb-bg-card: #FFFFFF;
+$mb-bg-hover: #F4F4F5;
+$mb-border: #E4E4E7;
+$mb-muted: #E8ECF0;
 
-/* 文字基本颜色 */
-$uni-text-color: #333; // 基本色
-$uni-text-color-inverse: #fff; // 反色
-$uni-text-color-grey: #999; // 辅助灰色，如加载更多的提示信息
-$uni-text-color-placeholder: #808080;
-$uni-text-color-disable: #c0c0c0;
+// ===== 文字色 =====
+$mb-text-primary: #09090B;
+$mb-text-secondary: #52525B;
+$mb-text-tertiary: #A1A1AA;
+$mb-text-inverse: #FFFFFF;
 
-/* 背景颜色 */
-$uni-bg-color: #fff;
-$uni-bg-color-grey: #f8f8f8;
-$uni-bg-color-hover: #f1f1f1; // 点击状态颜色
-$uni-bg-color-mask: rgba(0, 0, 0, 0.4); // 遮罩颜色
+// ===== 像素风格圆角 (模拟像素块边缘) =====
+$mb-radius-none: 0px;
+$mb-radius-sm: 4px;
+$mb-radius-md: 8px;
+$mb-radius-lg: 16px;
+$mb-radius-pill: 999px;
 
-/* 边框颜色 */
-$uni-border-color: #c8c7cc;
+// ===== 间距系统 (4pt grid) =====
+$mb-space-1: 4px;
+$mb-space-2: 8px;
+$mb-space-3: 12px;
+$mb-space-4: 16px;
+$mb-space-5: 20px;
+$mb-space-6: 24px;
+$mb-space-8: 32px;
 
-/* 尺寸变量 */
+// ===== 字号 =====
+$mb-font-xs: 10px;
+$mb-font-sm: 12px;
+$mb-font-base: 14px;
+$mb-font-md: 16px;
+$mb-font-lg: 18px;
+$mb-font-xl: 20px;
+$mb-font-2xl: 24px;
+$mb-font-3xl: 32px;
 
-/* 文字尺寸 */
-$uni-font-size-sm: 12px;
-$uni-font-size-base: 14px;
-$uni-font-size-lg: 16px;
-
-/* 图片尺寸 */
-$uni-img-size-sm: 20px;
-$uni-img-size-base: 26px;
-$uni-img-size-lg: 40px;
-
-/* Border Radius */
-$uni-border-radius-sm: 2px;
-$uni-border-radius-base: 3px;
-$uni-border-radius-lg: 6px;
-$uni-border-radius-circle: 50%;
-
-/* 水平间距 */
-$uni-spacing-row-sm: 5px;
-$uni-spacing-row-base: 10px;
-$uni-spacing-row-lg: 15px;
-
-/* 垂直间距 */
-$uni-spacing-col-sm: 4px;
-$uni-spacing-col-base: 8px;
-$uni-spacing-col-lg: 12px;
-
-/* 透明度 */
-$uni-opacity-disabled: 0.3; // 组件禁用态的透明度
-
-/* 文章场景相关 */
-$uni-color-title: #2c405a; // 文章标题颜色
-$uni-font-size-title: 20px;
-$uni-color-subtitle: #555; // 二级标题颜色
-$uni-font-size-subtitle: 18px;
-$uni-color-paragraph: #3f536e; // 文章段落颜色
-$uni-font-size-paragraph: 15px;
+// ===== 覆盖 UniApp 默认变量 =====
+$uni-color-primary: $mb-accent;
+$uni-color-success: $mb-success;
+$uni-color-warning: $mb-warning;
+$uni-color-error: $mb-error;
+$uni-text-color: $mb-text-primary;
+$uni-text-color-inverse: $mb-text-inverse;
+$uni-text-color-grey: $mb-text-tertiary;
+$uni-text-color-placeholder: $mb-text-tertiary;
+$uni-text-color-disable: #D4D4D8;
+$uni-bg-color: $mb-bg;
+$uni-bg-color-grey: $mb-muted;
+$uni-bg-color-hover: $mb-bg-hover;
+$uni-bg-color-mask: rgba(0, 0, 0, 0.5);
+$uni-border-color: $mb-border;

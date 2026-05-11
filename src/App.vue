@@ -8,7 +8,23 @@ export default {
 
 <style>
 page {
-  background-color: #f5f5f5;
-  font-family: -apple-system, BlinkMacSystemFont, 'Helvetica Neue', Helvetica, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  background-color: #FAFAFA;
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', sans-serif;
+  color: #09090B;
+  font-size: 14px;
+  line-height: 1.5;
+}
+
+/* 全局像素风格按钮重置 */
+button {
+  border: none;
+  padding: 0;
+  margin: 0;
+  background: transparent;
+  line-height: normal;
+}
+
+button::after {
+  border: none;
 }
 </style>

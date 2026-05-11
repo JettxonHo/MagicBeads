@@ -8,6 +8,7 @@ export const usePatternStore = defineStore('pattern', () => {
   const materialList = ref([])
   const colorGridUrl = ref('')
   const codeGridUrl = ref('')
+  const generating = ref(false)
 
   function setSourceImage(path) {
     sourceImage.value = path
@@ -40,6 +41,7 @@ export const usePatternStore = defineStore('pattern', () => {
     materialList,
     colorGridUrl,
     codeGridUrl,
+    generating,
     setSourceImage,
     setGridSize,
     setResult,

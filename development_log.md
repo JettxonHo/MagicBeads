@@ -99,7 +99,131 @@ ColorItem: { code: string, hex: string, rgb: [R,G,B], lab: [L,a,b], series: stri
 
 ---
 
-## D3: 颜色匹配引擎
-**日期**: 待开始
-**状态**: 待进行
+## D3: 颜色匹配引擎 ✅
+**日期**: 2026-05-12
+**状态**: 已完成
 
+### 完成项
+- [x] `src/core/ciede2000.js` — CIEDE2000 ΔE*00 色差算法
+  - `deltaE(lab1, lab2)` — 标准版，含完整注释
+  - `deltaEFlat(L1,a1,b1,L2,a2,b2)` — 内联版，避免数组解构开销
+  - `findNearest(lab, labFlat, cardIndex)` — 批量最近色查找
+  - 含 ΔL'/ΔC'/ΔH' 加权函数 + RT 蓝色区域特殊校正
+- [x] `src/core/color-matcher.js` — 通配色号匹配器（品牌无关）
+  - `ColorMatcher` 类: loadCard / match / matchBatch / getColor / count / brandId
+  - LAB 预计算存储为 Float64Array（缓存友好）
+  - matchBatch 内联 rgbToLab，零中间对象分配
+  - 导出单例 + 类（单例简单场景，类多品牌场景）
+- [x] 验证测试
+  - Sharma 参考值: pairs 1-3 精确通过 (2.0425, 2.8615, 3.4412)
+  - 291 色自匹配: 290/291 精确（R11/Q4 为同色）
+  - 近似色测试: 9/10 通过（深灰匹配黑色为正确行为）
+  - 性能基准: 40000×291 匹配 = 3635ms (Node.js，浏览器 JIT 将更快)
+
+### 关键 Bug 修复
+| Bug | 根因 | 修复 |
+|-----|------|------|
+| Sharma pairs 1-3 计算错误 | atan2 返回 [-π,π]，CIEDE2000 要求 [0,2π) | h' 归一化 `if (h1p < 0) h1p += 2π` |
+| RT 蓝色校正项值错误 | 负色调角导致 (hpAvgDeg-275) 计算偏差 | 同上，归一化后 hpAvg 正确 |
+
+### Errors
+| Error | Resolution |
+|-------|------------|
+| `*/` in comment breaking Function() test | 改注释文本避免正则歧义 |
+
+---
+
+## D4: 图片像素化 + 首页 UI ✅
+**日期**: 2026-05-12
+**状态**: 已完成
+
+### 完成项
+- [x] `src/core/pixelate.js` — 图片像素化处理
+  - `pixelate(imagePath, gridSize, canvas, ctx)` — Canvas 缩放 + RGB 提取
+  - `processImage(imagePath, gridSize, canvas, ctx, matcher)` — 像素化 + 颜色匹配流水线
+  - 输出扁平 Uint8Array RGB + Int32Array 色卡索引
+- [x] 首页 UI 完善
+  - 离屏 Canvas 2D 节点用于像素采样
+  - 生成中 loading 状态
+  - 完整流程: 上传 → 选尺寸 → 像素化 → 颜色匹配 → 材料清单统计 → 跳转结果页
+  - `buildMaterialList()` 统计色号使用数量并按数量降序排列
+- [x] Pinia store 增加 `generating` 状态
+
+### Errors
+| Error | Resolution |
+|-------|------------|
+| color-matcher.js `*/` 注释导致 "Expression expected" | 同 D3 修复，移除正则表达式风格的注释文本 |
+
+---
+
+## D5: 图纸渲染 + GridViewer + 结果页 ✅
+**日期**: 2026-05-12
+**状态**: 已完成
+
+### 完成项
+- [x] `src/core/render.js` — 图纸渲染引擎
+  - `renderColorGrid()` — 彩色网格: 色块填充 + 网格线
+  - `renderCodeGrid()` — 色号网格: 色块 + 色号文字 (自动根据背景亮度选择黑/白字)
+  - `canvasToTempFile()` — Canvas 导出为临时图片
+  - 性能优化: 格子 <20px 自动隐藏文字, 格子 <4px 隐藏网格线
+  - 最大 Canvas 边 4096px, 自动计算 cellSize
+- [x] `src/components/GridViewer/index.vue` — 可缩放网格查看器
+  - 双指缩放 (pinch zoom) 以双指中心为锚点
+  - 单指拖动平移
+  - 底部滑动条缩放控制 + 百分比显示
+  - 通过 `defineExpose` 暴露 `getCanvasNode()` 供父组件渲染
+- [x] `src/components/MaterialList/index.vue` — 材料清单组件
+  - 色号列表: 色块 + 色号 + 数量
+  - 顶部统计: 总颗数 + 颜色种数
+- [x] `src/pages/result/index.vue` — 结果页完整实现
+  - Tab 切换: 彩色网格 / 色号网格 / 材料清单
+  - 切换 Tab 时自动重新渲染对应网格
+  - 保存到相册 (含权限处理)
+  - 分享按钮 (open-type="share")
+
+### 渲染架构
+```
+Pinia gridData → renderColorGrid/renderCodeGrid → Canvas 2D
+                                                    ↓
+                                              canvasToTempFilePath → 保存/分享
+```
+
+### 关键设计决策
+| 决策 | 原因 |
+|------|------|
+| 文字颜色按背景亮度自动切换 | 深色背景白色字, 浅色背景黑色字, 保证可读性 |
+| 格子 <20px 隐藏文字 | 200×200 时 cellSize≈20px, 文字勉强可辨 |
+| 双指缩放以触点中心为锚点 | 符合用户操作直觉, 避免图片跳变 |
+
+---
+
+## D5+D8: UI 重设计 (Pixel Art 设计系统) ✅
+**日期**: 2026-05-12
+**状态**: 已完成
+
+### 设计系统
+基于 ui-ux-pro-max skill 生成 Pixel Art 设计系统:
+- **风格**: Pixel Art (8-bit retro, playful, craft) — 完美匹配拼豆像素化主题
+- **配色**: Canvas neutral (#09090B / #FAFAFA) + Creative pink accent (#EC4899)
+- **圆角**: 像素风格 4/8/12px，非大圆角
+- **交互**: 最小触摸 44pt，加载动画用像素方块旋转
+
+### 重设计文件
+| 文件 | 变更 |
+|------|------|
+| `uni.scss` | 全局设计令牌: 品牌色/语义色/间距/字号，覆盖 UniApp 默认变量 |
+| `App.vue` | 全局 page 样式 + 按钮重置 |
+| `pages/index/index.vue` | 品牌头部 (PIXEL badge + 标题) + 像素风格上传区 + 尺寸预设芯片 + 黑色 CTA |
+| `components/GridViewer/index.vue` | 自定义缩放条 (进度条 + +/- 按钮 + 百分比徽标) + 拖动提示 |
+| `components/MaterialList/index.vue` | 统计栏 (总颗数/颜色种数) + 序号 + 色块卡片行 |
+| `pages/result/index.vue` | 粉色 Tab 指示器 + 黑色保存按钮 + 浅灰分享按钮 |
+| `pages/history/index.vue` | 像素网格空状态 + CTA 按钮 |
+
+### 设计规范遵循
+- [x] 触摸目标 >=44pt (按钮 88-96rpx)
+- [x] 8px 最小间距 (间距系统 4/8/12/16/20/24/32rpx)
+- [x] 文字对比度 4.5:1+ (黑底白字 / 白底深灰字)
+- [x] 按下反馈 (active opacity)
+- [x] 禁用状态清晰 (灰色 #D4D4D8)
+- [x] 语义色令牌 (非硬编码 hex)
+- [x] 无 emoji 图标 (使用像素点阵和 CSS 形状)

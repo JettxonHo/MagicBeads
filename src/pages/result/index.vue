@@ -1,126 +1,228 @@
 <template>
-  <view class="container">
-    <view class="tabs">
+  <view class="page">
+    <!-- Tab 栏 -->
+    <view class="tab-bar">
       <view
         v-for="tab in tabs"
         :key="tab.key"
-        :class="['tab', { active: activeTab === tab.key }]"
-        @tap="activeTab = tab.key"
+        :class="['tab-item', { active: activeTab === tab.key }]"
+        @tap="switchTab(tab.key)"
       >
-        {{ tab.label }}
+        <text class="tab-label">{{ tab.label }}</text>
+        <view v-if="activeTab === tab.key" class="tab-indicator"></view>
       </view>
     </view>
 
-    <view class="content">
-      <view v-if="activeTab === 'color'" class="grid-view">
-        <text class="placeholder-text">彩色网格图（D5 实现）</text>
-      </view>
-      <view v-if="activeTab === 'code'" class="grid-view">
-        <text class="placeholder-text">色号网格图（D5 实现）</text>
-      </view>
-      <view v-if="activeTab === 'material'" class="material-view">
-        <text class="placeholder-text">材料清单（D6 实现）</text>
-      </view>
-    </view>
+    <!-- 彩色网格 / 色号网格 -->
+    <GridViewer
+      v-if="activeTab !== 'material'"
+      ref="viewerRef"
+      :canvas-id="canvasId"
+      :canvas-width="canvasWidth"
+      :canvas-height="canvasHeight"
+    />
 
+    <!-- 材料清单 -->
+    <MaterialList
+      v-if="activeTab === 'material'"
+      :list="patternStore.materialList"
+    />
+
+    <!-- 底部操作栏 -->
     <view class="bottom-bar">
-      <button class="action-btn save-btn" @tap="saveToAlbum">保存到相册</button>
-      <button class="action-btn share-btn" open-type="share">分享</button>
+      <button class="bar-btn primary" @tap="saveToAlbum">
+        <text class="bar-btn-text">保存到相册</text>
+      </button>
+      <button class="bar-btn secondary" open-type="share">
+        <text class="bar-btn-text dark">分享</text>
+      </button>
     </view>
   </view>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, onMounted, nextTick } from 'vue'
+import { usePatternStore } from '@/store/pattern'
+import { ColorMatcher } from '@/core/color-matcher'
+import { renderColorGrid, renderCodeGrid, canvasToTempFile } from '@/core/render'
+import GridViewer from '@/components/GridViewer/index.vue'
+import MaterialList from '@/components/MaterialList/index.vue'
+
+const patternStore = usePatternStore()
 
 const tabs = [
-  { key: 'color', label: '彩色网格' },
-  { key: 'code', label: '色号网格' },
-  { key: 'material', label: '材料清单' }
+  { key: 'color', label: '彩色' },
+  { key: 'code', label: '色号' },
+  { key: 'material', label: '清单' }
 ]
-const activeTab = ref('color')
 
-function saveToAlbum() {
-  // D7 实现
-  uni.showToast({ title: '开发中...', icon: 'none' })
+const activeTab = ref('color')
+const viewerRef = ref(null)
+const canvasWidth = ref(300)
+const canvasHeight = ref(300)
+
+const matcher = new ColorMatcher()
+
+const canvasId = ref('colorCanvas')
+
+function switchTab(key) {
+  activeTab.value = key
+  if (key === 'material') return
+
+  canvasId.value = key === 'color' ? 'colorCanvas' : 'codeCanvas'
+
+  nextTick(() => {
+    renderCurrentGrid()
+  })
 }
+
+async function renderCurrentGrid() {
+  if (!viewerRef.value) return
+  const { canvas, ctx } = await viewerRef.value.getCanvasNode()
+  const grid = patternStore.gridData
+  if (!grid) return
+
+  const { indices, width, height } = grid
+  const colors = matcher._colors
+  if (!colors.length) return
+
+  const renderFn = activeTab.value === 'color' ? renderColorGrid : renderCodeGrid
+  const result = renderFn({
+    indices,
+    gridWidth: width,
+    gridHeight: height,
+    colors,
+    canvas,
+    ctx
+  })
+
+  canvasWidth.value = result.canvasWidth
+  canvasHeight.value = result.canvasHeight
+}
+
+async function saveToAlbum() {
+  try {
+    if (!viewerRef.value) return
+    const { canvas } = await viewerRef.value.getCanvasNode()
+    const filePath = await canvasToTempFile(canvas)
+
+    await new Promise((resolve, reject) => {
+      uni.saveImageToPhotosAlbum({
+        filePath,
+        success: resolve,
+        fail: reject
+      })
+    })
+
+    uni.showToast({ title: '已保存到相册', icon: 'success' })
+  } catch (err) {
+    console.error('保存失败:', err)
+    if (err.errMsg && err.errMsg.includes('auth deny')) {
+      uni.showModal({
+        title: '提示',
+        content: '需要相册权限才能保存，是否前往设置？',
+        success: (res) => {
+          if (res.confirm) uni.openSetting()
+        }
+      })
+    } else {
+      uni.showToast({ title: '保存失败', icon: 'none' })
+    }
+  }
+}
+
+onMounted(async () => {
+  await matcher.loadCard('mard')
+  nextTick(() => {
+    renderCurrentGrid()
+  })
+})
 </script>
 
 <style scoped>
-.container {
+.page {
   min-height: 100vh;
   display: flex;
   flex-direction: column;
+  background: #FAFAFA;
 }
 
-.tabs {
+/* === Tab 栏 === */
+.tab-bar {
   display: flex;
-  background: #fff;
-  border-bottom: 1rpx solid #e5e5e5;
+  background: #FFFFFF;
+  border-bottom: 2rpx solid #E4E4E7;
+  padding: 0 16rpx;
 }
 
-.tab {
+.tab-item {
   flex: 1;
-  text-align: center;
-  padding: 24rpx 0;
-  font-size: 28rpx;
-  color: #666;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 24rpx 0 20rpx;
   position: relative;
 }
 
-.tab.active {
-  color: #4A90D9;
+.tab-label {
+  font-size: 28rpx;
   font-weight: 500;
+  color: #A1A1AA;
 }
 
-.tab.active::after {
-  content: '';
+.tab-item.active .tab-label {
+  color: #09090B;
+  font-weight: 700;
+}
+
+.tab-indicator {
   position: absolute;
   bottom: 0;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 60rpx;
-  height: 4rpx;
-  background: #4A90D9;
-  border-radius: 2rpx;
+  width: 48rpx;
+  height: 6rpx;
+  background: #EC4899;
+  border-radius: 3rpx;
 }
 
-.content {
+/* === 底部操作栏 === */
+.bottom-bar {
+  display: flex;
+  gap: 16rpx;
+  padding: 20rpx 32rpx;
+  padding-bottom: calc(20rpx + env(safe-area-inset-bottom));
+  background: #FFFFFF;
+  border-top: 2rpx solid #E4E4E7;
+}
+
+.bar-btn {
   flex: 1;
+  height: 88rpx;
   display: flex;
   align-items: center;
   justify-content: center;
+  border-radius: 12rpx;
 }
 
-.placeholder-text {
-  color: #999;
+.bar-btn.primary {
+  background: #09090B;
+}
+
+.bar-btn.secondary {
+  background: #F4F4F5;
+  border: 2rpx solid #E4E4E7;
+}
+
+.bar-btn:active {
+  opacity: 0.85;
+}
+
+.bar-btn-text {
   font-size: 28rpx;
+  font-weight: 700;
+  color: #FFFFFF;
 }
 
-.bottom-bar {
-  display: flex;
-  gap: 20rpx;
-  padding: 20rpx 30rpx;
-  padding-bottom: calc(20rpx + env(safe-area-inset-bottom));
-  background: #fff;
-  box-shadow: 0 -2rpx 12rpx rgba(0, 0, 0, 0.06);
-}
-
-.action-btn {
-  flex: 1;
-  height: 80rpx;
-  line-height: 80rpx;
-  border-radius: 40rpx;
-  font-size: 28rpx;
-}
-
-.save-btn {
-  background: #4A90D9;
-  color: #fff;
-}
-
-.share-btn {
-  background: #f5f5f5;
-  color: #333;
+.bar-btn-text.dark {
+  color: #52525B;
 }
 </style>
