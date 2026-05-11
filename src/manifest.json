@@ -1,0 +1,19 @@
+{
+  "name": "MagicBeads",
+  "appid": "",
+  "description": "一键将图片转换为拼豆图纸",
+  "versionName": "1.0.0",
+  "versionCode": "100",
+  "transformPx": false,
+  "mp-weixin": {
+    "appid": "",
+    "setting": {
+      "urlCheck": false,
+      "es6": true,
+      "postcss": true,
+      "minified": true
+    },
+    "usingComponents": true,
+    "cloudfunctionRoot": "cloudfunctions/"
+  }
+}

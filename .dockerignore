@@ -1,0 +1,12 @@
+node_modules/
+dist/
+.unpackage/
+.superpowers/
+.claude/
+.planning/
+.vscode/
+.git/
+*.log
+.DS_Store
+MagicBeads-design.md
+development_log.md
