@@ -2,29 +2,32 @@
  * render.js — 图纸 Canvas 渲染引擎
  *
  * 负责将匹配结果渲染为彩色网格图和色号标注图。
- * 使用离屏 Canvas 预渲染，避免主线程阻塞。
- *
- * 渲染策略:
- * - 小尺寸 (<=50): 直接在可见 Canvas 上渲染
- * - 大尺寸 (>50): 使用 OffscreenCanvas 预渲染为图片，主线程只做 drawImage
+ * 支持高清屏 DPR 适配，避免网格线过细或文字模糊。
  *
  * 导出为临时文件路径供保存/分享使用。
  */
 
-// 网格线颜色
 const GRID_LINE_COLOR = '#CCCCCC'
-const GRID_LINE_WIDTH = 0.5
-
-// 色号文字配置
-const CODE_FONT_COLOR = '#333333'
-const CODE_FONT_RATIO = 0.45 // 字体大小 = cellSize * ratio
+const CODE_FONT_RATIO = 0.45
 
 /**
- * 计算合适的单元格尺寸
+ * 获取设备像素比
+ * 小程序中通过 uni.getSystemInfoSync 获取
+ */
+function getDpr() {
+  try {
+    return uni.getSystemInfoSync().pixelRatio || 1
+  } catch {
+    return 1
+  }
+}
+
+/**
+ * 计算合适的单元格尺寸 (CSS 像素)
  * @param {number} gridWidth
  * @param {number} gridHeight
- * @param {number} maxCanvasSize - Canvas 最大边长 (px)
- * @returns {number} cellSize
+ * @param {number} maxCanvasSize - Canvas 最大 CSS 边长 (px)
+ * @returns {number} cellSize (CSS px)
  */
 function calcCellSize(gridWidth, gridHeight, maxCanvasSize) {
   const maxDim = Math.max(gridWidth, gridHeight)
@@ -35,14 +38,14 @@ function calcCellSize(gridWidth, gridHeight, maxCanvasSize) {
  * 渲染彩色网格
  *
  * @param {object} options
- * @param {Int32Array} options.indices - 色卡索引数组 (长度 = gridWidth * gridHeight)
+ * @param {Int32Array} options.indices
  * @param {number} options.gridWidth
  * @param {number} options.gridHeight
- * @param {Array} options.colors - 色卡数据数组 (ColorItem[])
- * @param {object} options.canvas - Canvas 2D 实例
- * @param {object} options.ctx - Canvas 2D 上下文
- * @param {number} [options.cellSize] - 单元格尺寸 (默认自动计算)
- * @param {boolean} [options.showGrid=true] - 是否显示网格线
+ * @param {Array} options.colors
+ * @param {object} options.canvas
+ * @param {object} options.ctx
+ * @param {number} [options.cellSize]
+ * @param {boolean} [options.showGrid=true]
  * @returns {{ canvasWidth: number, canvasHeight: number, cellSize: number }}
  */
 export function renderColorGrid({
@@ -55,31 +58,32 @@ export function renderColorGrid({
   cellSize,
   showGrid = true
 }) {
-  const cs = cellSize || calcCellSize(gridWidth, gridHeight, 4096)
+  const dpr = getDpr()
+  const cs = cellSize || calcCellSize(gridWidth, gridHeight, 4096 / dpr)
   const cw = gridWidth * cs
   const ch = gridHeight * cs
 
-  canvas.width = cw
-  canvas.height = ch
+  // Canvas 物理像素 = CSS 像素 × dpr
+  canvas.width = cw * dpr
+  canvas.height = ch * dpr
 
-  // 填充背景白
+  // 缩放上下文以匹配 DPR
+  ctx.scale(dpr, dpr)
+
   ctx.fillStyle = '#FFFFFF'
   ctx.fillRect(0, 0, cw, ch)
 
-  // 绘制色块
   for (let row = 0; row < gridHeight; row++) {
     for (let col = 0; col < gridWidth; col++) {
       const idx = indices[row * gridWidth + col]
-      const color = colors[idx]
-      ctx.fillStyle = color.hex
+      ctx.fillStyle = colors[idx].hex
       ctx.fillRect(col * cs, row * cs, cs, cs)
     }
   }
 
-  // 绘制网格线
   if (showGrid && cs >= 4) {
     ctx.strokeStyle = GRID_LINE_COLOR
-    ctx.lineWidth = GRID_LINE_WIDTH
+    ctx.lineWidth = 1 / dpr // 1 物理像素宽的线
     ctx.beginPath()
     for (let x = 0; x <= cw; x += cs) {
       ctx.moveTo(x, 0)
@@ -97,11 +101,6 @@ export function renderColorGrid({
 
 /**
  * 渲染色号标注网格
- *
- * 每个格子中显示色号文字。格子太小时自动隐藏文字。
- *
- * @param {object} options - 同 renderColorGrid
- * @returns {{ canvasWidth: number, canvasHeight: number, cellSize: number }}
  */
 export function renderCodeGrid({
   indices,
@@ -113,28 +112,28 @@ export function renderCodeGrid({
   cellSize,
   showGrid = true
 }) {
-  const cs = cellSize || calcCellSize(gridWidth, gridHeight, 4096)
+  const dpr = getDpr()
+  const cs = cellSize || calcCellSize(gridWidth, gridHeight, 4096 / dpr)
   const cw = gridWidth * cs
   const ch = gridHeight * cs
 
-  canvas.width = cw
-  canvas.height = ch
+  canvas.width = cw * dpr
+  canvas.height = ch * dpr
+  ctx.scale(dpr, dpr)
 
   ctx.fillStyle = '#FFFFFF'
   ctx.fillRect(0, 0, cw, ch)
 
-  const showText = cs >= 20 // 格子太小则不显示文字
+  const showText = cs >= 20
 
   for (let row = 0; row < gridHeight; row++) {
     for (let col = 0; col < gridWidth; col++) {
       const idx = indices[row * gridWidth + col]
       const color = colors[idx]
 
-      // 填充浅色背景 (降低饱和度以提升文字可读性)
       ctx.fillStyle = color.hex
       ctx.fillRect(col * cs, row * cs, cs, cs)
 
-      // 叠加半透明白色让文字更清晰
       if (showText) {
         ctx.fillStyle = 'rgba(255,255,255,0.3)'
         ctx.fillRect(col * cs, row * cs, cs, cs)
@@ -142,10 +141,9 @@ export function renderCodeGrid({
     }
   }
 
-  // 绘制网格线
   if (showGrid && cs >= 4) {
     ctx.strokeStyle = GRID_LINE_COLOR
-    ctx.lineWidth = GRID_LINE_WIDTH
+    ctx.lineWidth = 1 / dpr
     ctx.beginPath()
     for (let x = 0; x <= cw; x += cs) {
       ctx.moveTo(x, 0)
@@ -158,11 +156,9 @@ export function renderCodeGrid({
     ctx.stroke()
   }
 
-  // 绘制色号文字
   if (showText) {
     const fontSize = Math.max(8, Math.floor(cs * CODE_FONT_RATIO))
     ctx.font = `bold ${fontSize}px sans-serif`
-    ctx.fillStyle = CODE_FONT_COLOR
     ctx.textAlign = 'center'
     ctx.textBaseline = 'middle'
 
@@ -173,7 +169,6 @@ export function renderCodeGrid({
         const cx = col * cs + cs / 2
         const cy = row * cs + cs / 2
 
-        // 根据背景亮度选择文字颜色
         const [r, g, b] = color.rgb
         const lum = 0.299 * r + 0.587 * g + 0.114 * b
         ctx.fillStyle = lum < 128 ? '#FFFFFF' : '#333333'
@@ -188,9 +183,8 @@ export function renderCodeGrid({
 
 /**
  * 将 Canvas 导出为临时图片路径
- *
- * @param {object} canvas - Canvas 2D 实例
- * @returns {Promise<string>} 临时文件路径
+ * @param {object} canvas
+ * @returns {Promise<string>}
  */
 export function canvasToTempFile(canvas) {
   return new Promise((resolve, reject) => {

@@ -227,3 +227,37 @@ Pinia gridData → renderColorGrid/renderCodeGrid → Canvas 2D
 - [x] 禁用状态清晰 (灰色 #D4D4D8)
 - [x] 语义色令牌 (非硬编码 hex)
 - [x] 无 emoji 图标 (使用像素点阵和 CSS 形状)
+
+---
+
+## D7: 全流程联调修复 ✅
+**日期**: 2026-05-12
+**状态**: 已完成
+
+### 修复清单
+
+#### D7-1: Canvas DPR 适配
+- **问题**: 高清屏 (dpr=3 如 iPhone 14/15) 下网格线过细甚至消失，文字模糊
+- **根因**: Canvas 物理像素 = CSS 像素 × dpr，未乘 dpr 导致渲染分辨率不足
+- **修复**: `render.js` 中 `canvas.width = cw * dpr` + `ctx.scale(dpr, dpr)`
+- **网格线**: `lineWidth = 1 / dpr` 保证始终 1 物理像素
+- **文字**: DPR 缩放后自动清晰
+
+#### D7-2: GridViewer 手势冲突
+- **问题**: 双指缩放/单指拖动触发页面下拉刷新或整体滚动
+- **修复**: 三层防御
+  1. GridViewer view 添加 `disable-scroll` + `catchtouchmove`
+  2. `@touchmove.stop.prevent` 阻止事件冒泡
+  3. 结果页 `pages.json` 配置 `"disableScroll": true`
+  4. 添加 `@touchcancel="onTouchEnd"` 处理中断
+
+#### D7-3: 保存权限闭环
+- **问题**: 用户首次拒绝权限后无法再次保存，缺乏引导
+- **修复**: 完整权限流程
+  1. `checkAlbumAuth()`: 保存前用 `uni.getSetting()` 检查是否之前已拒绝
+  2. 若已拒绝 → 直接弹出引导对话框 (`uni.openSetting`)
+  3. 保存失败时 → `isAuthDeny()` 识别 auth deny 错误 → 引导去设置
+  4. 非权限错误 → 显示 "保存失败，请重试"
+
+### 其他更新
+- `pages.json` tabBar 选中色更新为 `#09090B`（匹配设计系统）

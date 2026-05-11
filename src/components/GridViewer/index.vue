@@ -1,9 +1,12 @@
 <template>
   <view
     class="grid-viewer"
+    disable-scroll
     @touchstart="onTouchStart"
     @touchmove.stop.prevent="onTouchMove"
     @touchend="onTouchEnd"
+    @touchcancel="onTouchEnd"
+    catchtouchmove
   >
     <view
       class="grid-content"

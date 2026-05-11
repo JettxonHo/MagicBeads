@@ -1,5 +1,5 @@
 <template>
-  <view class="page">
+  <view class="page" disable-scroll>
     <!-- Tab 栏 -->
     <view class="tab-bar">
       <view
@@ -103,6 +103,11 @@ async function renderCurrentGrid() {
 async function saveToAlbum() {
   try {
     if (!viewerRef.value) return
+
+    // 先检查相册权限
+    const authResult = await checkAlbumAuth()
+    if (!authResult) return
+
     const { canvas } = await viewerRef.value.getCanvasNode()
     const filePath = await canvasToTempFile(canvas)
 
@@ -117,18 +122,46 @@ async function saveToAlbum() {
     uni.showToast({ title: '已保存到相册', icon: 'success' })
   } catch (err) {
     console.error('保存失败:', err)
-    if (err.errMsg && err.errMsg.includes('auth deny')) {
-      uni.showModal({
-        title: '提示',
-        content: '需要相册权限才能保存，是否前往设置？',
-        success: (res) => {
-          if (res.confirm) uni.openSetting()
-        }
-      })
+    // 权限被拒 → 引导去设置页
+    if (isAuthDeny(err)) {
+      showAuthGuide()
     } else {
-      uni.showToast({ title: '保存失败', icon: 'none' })
+      uni.showToast({ title: '保存失败，请重试', icon: 'none' })
     }
   }
+}
+
+function checkAlbumAuth() {
+  return new Promise((resolve) => {
+    uni.getSetting({
+      success: (res) => {
+        if (res.authSetting['scope.writePhotosAlbum'] === false) {
+          // 用户之前明确拒绝过，引导去设置
+          showAuthGuide()
+          resolve(false)
+        } else {
+          resolve(true)
+        }
+      },
+      fail: () => resolve(true)
+    })
+  })
+}
+
+function isAuthDeny(err) {
+  const msg = (err.errMsg || err.message || '').toLowerCase()
+  return msg.includes('auth deny') || msg.includes('authorize')
+}
+
+function showAuthGuide() {
+  uni.showModal({
+    title: '需要相册权限',
+    content: '请在设置中开启「保存到相册」权限，才能保存图纸',
+    confirmText: '去设置',
+    success: (res) => {
+      if (res.confirm) uni.openSetting()
+    }
+  })
 }
 
 onMounted(async () => {

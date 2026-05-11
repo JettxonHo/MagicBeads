@@ -9,7 +9,8 @@
     {
       "path": "pages/result/index",
       "style": {
-        "navigationBarTitleText": "图纸详情"
+        "navigationBarTitleText": "图纸详情",
+        "disableScroll": true
       }
     },
     {
@@ -26,8 +27,8 @@
     "backgroundColor": "#F8F8F8"
   },
   "tabBar": {
-    "color": "#999999",
-    "selectedColor": "#4A90D9",
+    "color": "#A1A1AA",
+    "selectedColor": "#09090B",
     "borderStyle": "black",
     "backgroundColor": "#FFFFFF",
     "list": [
