@@ -200,16 +200,17 @@ export function renderFullPattern({
   const gpW = gridWidth * cs
   const gpH = gridHeight * cs
 
-  // ── 材料清单动态计算 ──
-  const lCols = 10
-  const lCellW = Math.max(90, Math.floor((gpW + RULER * 2) / lCols))
-  const lCellH = 32
+  // ── 总宽度 (不含清单影响) ──
+  const W = PAD + RULER + gpW + RULER + PAD
+
+  // ── 材料清单动态计算: 每格约 1/15 总宽, 不小于 60px ──
+  const lCellW = Math.max(60, Math.floor(W / 15))
+  const lCols = Math.max(1, Math.floor((W - 2 * PAD) / lCellW))
+  const lCellH = 36
   const lRows = Math.ceil(materialList.length / lCols)
   const lTitleH = 36
   const lH = lTitleH + lRows * lCellH
 
-  // ── 总尺寸 ──
-  const W = PAD + RULER + gpW + RULER + PAD
   const H = PAD + TITLE_H + RULER + gpH + RULER + 20 + lH + SAFE_BOTTOM
 
   // dpr: 超限降为 1
@@ -360,7 +361,7 @@ export function renderFullPattern({
   const loY = lsY + lTitleH
   const loX = (W - lCols * lCellW) / 2
 
-  ctx.font = 'bold 10px sans-serif'
+  ctx.font = 'bold 12px sans-serif'
   ctx.textBaseline = 'middle'
 
   materialList.forEach((item, i) => {
@@ -369,23 +370,23 @@ export function renderFullPattern({
     const lx = loX + col * lCellW
     const ly = loY + row * lCellH
 
-    // 色块
+    // 色块 22×22
     ctx.fillStyle = item.hex
-    ctx.fillRect(lx, ly + 7, 14, 14)
+    ctx.fillRect(lx + 2, ly + 7, 22, 22)
     ctx.strokeStyle = '#D4D4D8'
     ctx.lineWidth = 0.5
-    ctx.strokeRect(lx, ly + 7, 14, 14)
+    ctx.strokeRect(lx + 2, ly + 7, 22, 22)
 
-    // 色号
+    // 色号 (大字)
     ctx.fillStyle = '#09090B'
     ctx.textAlign = 'left'
-    ctx.fillText(item.code, lx + 18, ly + 14)
+    ctx.font = 'bold 12px sans-serif'
+    ctx.fillText(item.code, lx + 28, ly + 18)
 
     // 数量
     ctx.fillStyle = '#71717A'
-    ctx.font = '10px sans-serif'
-    ctx.fillText('×' + item.count, lx + 44, ly + 14)
-    ctx.font = 'bold 10px sans-serif'
+    ctx.font = '11px sans-serif'
+    ctx.fillText('×' + item.count, lx + 58, ly + 18)
   })
 
   return { canvasWidth: W, canvasHeight: H }

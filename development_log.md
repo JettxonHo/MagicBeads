@@ -340,4 +340,41 @@ dpr = (W*2 <= 4096 && H*2 <= 4096) ? 2 : 1          // 超限降 dpr
 | Canvas 节点获取失败 | `createSelectorQuery().in(instance.proxy \|\| instance)` |
 | canvasToTempFilePath native buffer exceed size limit | 自适应 cellSize + 超限时降 dpr=1 |
 | wx.getSystemInfoSync deprecated | 优先 wx.getWindowInfo()，fallback uni.getSystemInfoSync() |
+| LifeCycle.load fail: Cannot set a non-pending waiting value | 响应式更新在页面生命周期完成前触发，改为 setTimeout 延迟 |
+| ctx.scale 双重调用 bug | renderFullPattern 中 finalDpr 和 dpr 两次 scale，合并为一次 |
+| 彩色/色号 Tab 预览白屏 | 三重修复: v-if→v-show, 固定 canvasId, getCanvasWithRetry 重试机制 |
+
+### Tab 预览白屏 Bug 成因与最终修复
+
+**根因**: 微信小程序 Canvas 2D 节点引用在跨组件/Tab 切换场景下不稳定。无论采用"父组件渲染"还是"组件自治"模式，Canvas 2D 节点在 Tab 切换后都无法正常绑定 context，导致 `fillRect`/`fillText` 无效。
+
+**尝试过的修复（均失败）**:
+1. `v-if`→`v-show` + 固定 canvasId + 重试机制 — 仍然白屏
+2. "组件自治"重构: GridViewer 自己管理 Canvas + `onReady` 渲染 — 仍然白屏
+
+**最终修复 (预览降级策略 — Canvas→Image)**:
+- 放弃在 GridView 内实时 Canvas 绘图
+- 页面加载时，用离屏 Canvas 分别渲染彩色/色号网格，调用 `canvasToTempFilePath` 生成临时图片
+- GridViewer 改为纯 `<image>` 标签 + 缩放手势容器，接收 `imageUrl` 显示
+- Tab 切换仅切换传入的 URL，无 Canvas 操作
+- 保存功能继续使用 `renderFullPattern()` 在离屏 Canvas 上渲染完整图纸
+
+**架构变更**:
+```
+旧: gridData → renderColorGrid → GridViewer Canvas (实时绘制)
+新: gridData → renderColorGrid → canvasToTempFile → colorUrl → GridViewer <image>
+    gridData → renderCodeGrid  → canvasToTempFile → codeUrl  → GridViewer <image>
+    gridData → renderFullPattern → canvasToTempFile → saveImageToPhotosAlbum
+```
+
+**修改文件**:
+| 文件 | 变更 |
+|------|------|
+| `GridViewer/index.vue` | 移除 Canvas，改为 `<image>` + 缩放手势，props: imageUrl/imageWidth/imageHeight |
+| `result/index.vue` | 预览降级: onReady 时生成 colorUrl/codeUrl，Tab 切换传 URL；共用一个离屏 Canvas |
+
+### Errors
+| Error | Resolution |
+|-------|------------|
+| Tab 彩色/色号预览白屏 | 预览降级: Canvas→Image，避免小程序 Canvas 2D 跨组件不稳定问题 |
 

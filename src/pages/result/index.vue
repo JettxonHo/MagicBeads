@@ -1,5 +1,5 @@
 <template>
-  <view class="page" disable-scroll>
+  <view class="page" disable-scroll :style="{ height: pageHeight }">
     <!-- Tab 栏 -->
     <view class="tab-bar">
       <view
@@ -13,14 +13,23 @@
       </view>
     </view>
 
-    <!-- 彩色网格 -->
-    <GridViewer
-      v-if="activeTab !== 'material'"
-      ref="viewerRef"
-      :canvas-id="canvasId"
-      :canvas-width="canvasWidth"
-      :canvas-height="canvasHeight"
-    />
+    <!-- 加载状态 -->
+    <view v-if="generating" class="loading-area">
+      <text class="loading-text">图纸生成中...</text>
+    </view>
+
+    <!-- 彩色/色号预览: 用原生 view 包裹解决自定义组件 flex 隔离问题 -->
+    <view
+      v-if="activeTab !== 'material' && !generating && currentPreviewUrl"
+      class="viewer-wrap"
+    >
+      <GridViewer
+        :key="currentPreviewUrl"
+        :image-url="currentPreviewUrl"
+        :image-width="previewWidth"
+        :image-height="previewHeight"
+      />
+    </view>
 
     <!-- 材料清单 -->
     <MaterialList
@@ -31,20 +40,23 @@
     <!-- 底部操作栏 -->
     <view class="bottom-bar">
       <button class="bar-btn primary" @tap="saveToAlbum" :disabled="saving">
-        <text class="bar-btn-text">{{ saving ? '生成中...' : '保存到相册' }}</text>
+        <text class="bar-btn-text">{{ saving ? '保存中...' : '保存到相册' }}</text>
       </button>
       <button class="bar-btn secondary" open-type="share">
         <text class="bar-btn-text dark">分享</text>
       </button>
     </view>
 
-    <!-- 离屏 Canvas 用于完整图纸导出 -->
-    <canvas type="2d" id="exportCanvas" style="position:fixed;left:-9999px;width:1px;height:1px;"></canvas>
+    <!-- 离屏 Canvas -->
+    <view class="offscreen-wrapper">
+      <canvas type="2d" id="offscreenCanvas"></canvas>
+    </view>
   </view>
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick, getCurrentInstance } from 'vue'
+import { ref, computed, onMounted, getCurrentInstance } from 'vue'
+import { onReady } from '@dcloudio/uni-app'
 import { usePatternStore } from '@/store/pattern'
 import { ColorMatcher } from '@/core/color-matcher'
 import { renderColorGrid, renderCodeGrid, renderFullPattern, canvasToTempFile } from '@/core/render'
@@ -54,6 +66,16 @@ import MaterialList from '@/components/MaterialList/index.vue'
 const instance = getCurrentInstance()
 const patternStore = usePatternStore()
 
+// 用 JS 获取确定高度，解决 flex:1 坍塌
+const pageHeight = ref('100vh')
+try {
+  if (typeof wx !== 'undefined' && wx.getWindowInfo) {
+    pageHeight.value = wx.getWindowInfo().windowHeight + 'px'
+  } else if (typeof uni !== 'undefined' && uni.getSystemInfoSync) {
+    pageHeight.value = uni.getSystemInfoSync().windowHeight + 'px'
+  }
+} catch {}
+
 const tabs = [
   { key: 'color', label: '彩色' },
   { key: 'code', label: '色号' },
@@ -61,28 +83,59 @@ const tabs = [
 ]
 
 const activeTab = ref('color')
-const viewerRef = ref(null)
-const canvasWidth = ref(300)
-const canvasHeight = ref(300)
 const saving = ref(false)
+const generating = ref(true)
+
+const colorUrl = ref('')
+const codeUrl = ref('')
+const previewWidth = ref(300)
+const previewHeight = ref(300)
+
+const currentPreviewUrl = computed(() => {
+  return activeTab.value === 'code' ? codeUrl.value : colorUrl.value
+})
 
 const matcher = new ColorMatcher()
-const canvasId = ref('colorCanvas')
 
-function switchTab(key) {
-  activeTab.value = key
-  if (key === 'material') return
+onMounted(async () => {
+  await matcher.loadCard('mard')
+})
 
-  canvasId.value = key === 'color' ? 'colorCanvas' : 'codeCanvas'
+onReady(() => {
+  setTimeout(() => generatePreviews(), 300)
+})
 
-  nextTick(() => {
-    renderCurrentGrid()
+function getOffscreenCanvas() {
+  return new Promise((resolve, reject) => {
+    const query = uni.createSelectorQuery().in(instance.proxy || instance)
+    query
+      .select('#offscreenCanvas')
+      .fields({ node: true, size: true })
+      .exec((res) => {
+        if (!res || !res[0] || !res[0].node) {
+          reject(new Error('Canvas 节点获取失败'))
+          return
+        }
+        const canvas = res[0].node
+        const ctx = canvas.getContext('2d')
+        resolve({ canvas, ctx })
+      })
   })
 }
 
-async function renderCurrentGrid() {
-  if (!viewerRef.value) return
-  const { canvas, ctx } = await viewerRef.value.getCanvasNode()
+function waitForRender() {
+  return new Promise((resolve) => setTimeout(resolve, 80))
+}
+
+async function renderAndExport(renderFn) {
+  const { canvas, ctx } = await getOffscreenCanvas()
+  const result = renderFn(canvas, ctx)
+  await waitForRender()
+  const url = await canvasToTempFile(canvas)
+  return { result, url }
+}
+
+async function generatePreviews() {
   const grid = patternStore.gridData
   if (!grid) return
 
@@ -90,18 +143,33 @@ async function renderCurrentGrid() {
   const colors = matcher._colors
   if (!colors.length) return
 
-  const renderFn = activeTab.value === 'color' ? renderColorGrid : renderCodeGrid
-  const result = renderFn({
-    indices,
-    gridWidth: width,
-    gridHeight: height,
-    colors,
-    canvas,
-    ctx
-  })
+  try {
+    generating.value = true
 
-  canvasWidth.value = result.canvasWidth
-  canvasHeight.value = result.canvasHeight
+    const colorOut = await renderAndExport((canvas, ctx) =>
+      renderColorGrid({ indices, gridWidth: width, gridHeight: height, colors, canvas, ctx })
+    )
+    const codeOut = await renderAndExport((canvas, ctx) =>
+      renderCodeGrid({ indices, gridWidth: width, gridHeight: height, colors, canvas, ctx })
+    )
+
+    // 一次性赋值
+    colorUrl.value = colorOut.url
+    codeUrl.value = codeOut.url
+    previewWidth.value = colorOut.result.canvasWidth
+    previewHeight.value = colorOut.result.canvasHeight
+
+    generating.value = false
+    console.log('[预览] 已更新', { colorUrl: colorUrl.value, codeUrl: codeUrl.value })
+  } catch (err) {
+    console.error('预览生成失败:', err)
+    generating.value = false
+    uni.showToast({ title: '预览生成失败', icon: 'none' })
+  }
+}
+
+function switchTab(key) {
+  activeTab.value = key
 }
 
 async function saveToAlbum() {
@@ -119,9 +187,7 @@ async function saveToAlbum() {
     const colors = matcher._colors
     if (!colors.length) return
 
-    // 获取离屏 Canvas 用于导出
-    const { canvas, ctx } = await getExportCanvas()
-
+    const { canvas, ctx } = await getOffscreenCanvas()
     renderFullPattern({
       indices,
       gridWidth: width,
@@ -132,7 +198,7 @@ async function saveToAlbum() {
       canvas,
       ctx
     })
-
+    await waitForRender()
     const filePath = await canvasToTempFile(canvas)
 
     await new Promise((resolve, reject) => {
@@ -154,24 +220,6 @@ async function saveToAlbum() {
   } finally {
     saving.value = false
   }
-}
-
-function getExportCanvas() {
-  return new Promise((resolve, reject) => {
-    const query = uni.createSelectorQuery().in(instance.proxy || instance)
-    query
-      .select('#exportCanvas')
-      .fields({ node: true, size: true })
-      .exec((res) => {
-        if (!res || !res[0] || !res[0].node) {
-          reject(new Error('导出 Canvas 节点获取失败'))
-          return
-        }
-        const canvas = res[0].node
-        const ctx = canvas.getContext('2d')
-        resolve({ canvas, ctx })
-      })
-  })
 }
 
 function checkAlbumAuth() {
@@ -205,25 +253,14 @@ function showAuthGuide() {
     }
   })
 }
-
-const pageReady = ref(false)
-
-onMounted(async () => {
-  await matcher.loadCard('mard')
-  pageReady.value = true
-  // 延迟渲染，等待页面生命周期完成
-  setTimeout(() => {
-    renderCurrentGrid()
-  }, 100)
-})
 </script>
 
 <style scoped>
 .page {
-  min-height: 100vh;
   display: flex;
   flex-direction: column;
   background: #FAFAFA;
+  overflow: hidden;
 }
 
 /* === Tab 栏 === */
@@ -261,6 +298,33 @@ onMounted(async () => {
   height: 6rpx;
   background: #EC4899;
   border-radius: 3rpx;
+}
+
+/* === 加载状态 === */
+.loading-area {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.loading-text {
+  font-size: 28rpx;
+  color: #71717A;
+}
+
+/* === 关键: 原生 view 包裹，flex:1 直接生效 === */
+.viewer-wrap {
+  flex: 1;
+  position: relative;
+  overflow: hidden;
+}
+
+/* === 离屏 Canvas === */
+.offscreen-wrapper {
+  position: fixed;
+  left: -9999px;
+  top: 0;
 }
 
 /* === 底部操作栏 === */

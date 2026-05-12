@@ -12,11 +12,13 @@
       class="grid-content"
       :style="transformStyle"
     >
-      <canvas
-        type="2d"
-        :id="canvasId"
-        class="grid-canvas"
-        :style="canvasStyle"
+      <image
+        v-if="imageUrl"
+        :src="imageUrl"
+        class="grid-image"
+        :style="{ width: imageWidth + 'px', height: imageHeight + 'px' }"
+        @load="onImageLoad"
+        @error="onImageError"
       />
     </view>
 
@@ -44,26 +46,18 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, onMounted, getCurrentInstance, watch } from 'vue'
-
-const instance = getCurrentInstance()
+import { ref, computed, onMounted } from 'vue'
 
 const props = defineProps({
-  canvasId: { type: String, default: 'gridCanvas' },
-  canvasWidth: { type: Number, default: 300 },
-  canvasHeight: { type: Number, default: 300 }
+  imageUrl: { type: String, default: '' },
+  imageWidth: { type: Number, default: 300 },
+  imageHeight: { type: Number, default: 300 }
 })
 
 const scale = ref(1)
 const translateX = ref(0)
 const translateY = ref(0)
 const showHint = ref(true)
-
-// Canvas 尺寸变化时自动 fit-to-screen
-watch(() => [props.canvasWidth, props.canvasHeight], () => {
-  // 延迟执行，避免页面生命周期冲突
-  setTimeout(() => fitToScreen(), 50)
-}, { immediate: false })
 
 function getWindowSize() {
   try {
@@ -79,23 +73,37 @@ function getWindowSize() {
 function fitToScreen() {
   const { width: viewW, height: rawH } = getWindowSize()
   const viewH = rawH - 100
-  const cw = props.canvasWidth
-  const ch = props.canvasHeight
-
+  const cw = props.imageWidth
+  const ch = props.imageHeight
   if (cw <= 0 || ch <= 0) return
 
-  // 计算适配缩放比，留 16px 边距
   const fitScale = Math.min(
     (viewW - 32) / cw,
     (viewH - 32) / ch,
-    1 // 不放大超过原始尺寸
+    1
   )
-
   scale.value = fitScale
-  // 居中
   translateX.value = (viewW - cw * fitScale) / 2
   translateY.value = Math.max(16, (viewH - ch * fitScale) / 2)
 }
+
+// 图片真正加载完成后再 fit
+function onImageLoad(e) {
+  console.log('[GridViewer] image loaded:', JSON.stringify(e.detail))
+  fitToScreen()
+}
+
+function onImageError(e) {
+  console.error('[GridViewer] image error:', JSON.stringify(e.detail))
+}
+
+onMounted(() => {
+  // 如果 imageUrl 在 mount 时已存在，延迟执行一次 fit
+  if (props.imageUrl) {
+    setTimeout(() => fitToScreen(), 100)
+  }
+  setTimeout(() => { showHint.value = false }, 3000)
+})
 
 const zoomPercent = computed(() => {
   return Math.round(((scale.value - 0.2) / 4.8) * 100)
@@ -106,13 +114,7 @@ const transformStyle = computed(() => ({
   'transform-origin': '0 0'
 }))
 
-const canvasStyle = computed(() => ({
-  width: props.canvasWidth + 'px',
-  height: props.canvasHeight + 'px'
-}))
-
 // --- 触摸手势 ---
-
 let touchStartDist = 0
 let touchStartScale = 1
 let touchStartX = 0
@@ -192,37 +194,16 @@ function animateZoom(newScale) {
   translateY.value = anchorY - (anchorY - translateY.value) * scaleRatio
   scale.value = newScale
 }
-
-function getCanvasNode() {
-  return new Promise((resolve, reject) => {
-    const query = uni.createSelectorQuery().in(instance)
-    query
-      .select(`#${props.canvasId}`)
-      .fields({ node: true, size: true })
-      .exec((res) => {
-        if (!res[0] || !res[0].node) {
-          reject(new Error('Canvas 节点获取失败'))
-          return
-        }
-        const canvas = res[0].node
-        const ctx = canvas.getContext('2d')
-        resolve({ canvas, ctx })
-      })
-  })
-}
-
-onMounted(() => {
-  setTimeout(() => { showHint.value = false }, 3000)
-})
-
-defineExpose({ getCanvasNode })
 </script>
 
 <style scoped>
 .grid-viewer {
-  flex: 1;
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  bottom: 0;
   overflow: hidden;
-  position: relative;
   background: #E8ECF0;
 }
 
@@ -233,7 +214,7 @@ defineExpose({ getCanvasNode })
   will-change: transform;
 }
 
-.grid-canvas {
+.grid-image {
   display: block;
 }
 
