@@ -25,8 +25,8 @@ interface ColorItem {
 ```typescript
 interface GridData {
   indices: Int32Array   // 长度 = width × height, 每个值是 ColorItem 在 _colors 数组中的索引
-  width: number         // 网格宽度 (=== gridSize)
-  height: number        // 网格高度 (=== gridSize)
+  width: number         // 网格宽度 (最长边 = gridSize, 短边按比例)
+  height: number        // 网格高度 (width ≠ height 表示非正方形)
 }
 ```
 
@@ -47,7 +47,7 @@ interface MaterialItem {
 ```typescript
 interface PatternState {
   sourceImage: string         // 图片临时路径, 空 = 未选图
-  gridSize: number            // 网格尺寸, 默认 20, 范围 [10, 200] 步长 5
+  gridSize: number            // 最长边网格尺寸, 默认 20, 范围 [10, 200] 步长 5
   gridData: GridData | null   // 匹配结果, null = 未生成
   materialList: MaterialItem[] // 材料清单
   colorGridUrl: string        // 彩色网格图临时路径 (D9+ 云存储 URL)
@@ -113,8 +113,11 @@ class ColorMatcher {
 
 | 函数 | 签名 | 说明 |
 |------|------|------|
-| `pixelate` | `(imagePath, gridSize, canvas, ctx) => Promise<{rgbFlat: Uint8Array, width, height}>` | Canvas 缩放 + RGB 提取 |
-| `processImage` | `(imagePath, gridSize, canvas, ctx, matcher) => Promise<{indices: Int32Array, width, height}>` | 像素化 + 颜色匹配流水线 |
+| `pixelate` | `(imagePath, gridSize, canvas, ctx) => Promise<{rgbaFlat: Uint8Array, width, height}>` | 非正方形缩放 + RGBA 提取 |
+| `processImage` | `(imagePath, gridSize, canvas, ctx, matcher) => Promise<{indices: Int32Array, width, height}>` | 像素化 + 透明→H1 + 颜色匹配 |
+
+**非正方形**: 最长边 = gridSize, 短边 = round(gridSize × shortDim / longDim)。
+**透明处理**: alpha < 128 的像素替换为 H1 (Mard 白色 `#FDFBFF`), 计入材料清单。
 
 ### 2.5 render.js
 
@@ -122,11 +125,16 @@ class ColorMatcher {
 |------|------|------|
 | `renderColorGrid` | `(options) => RenderResult` | 彩色网格, DPR 适配 |
 | `renderCodeGrid` | `(options) => RenderResult` | 色号网格, cellSize≥20 显示文字 |
+| `renderFullPattern` | `(options) => { canvasWidth, canvasHeight }` | 完整图纸导出 (标题+标尺+网格+清单) |
 | `canvasToTempFile` | `(canvas) => Promise<string>` | 导出为临时文件路径 |
 
-`options: { indices: Int32Array, gridWidth, gridHeight, colors: ColorItem[], canvas, ctx, cellSize?: number, showGrid?: boolean }`
+**renderColorGrid/renderCodeGrid options**: `{ indices, gridWidth, gridHeight, colors, canvas, ctx, cellSize?, showGrid? }`
 
-**DPR 处理**: `canvas.width = cw * dpr`, `ctx.scale(dpr, dpr)`, 网格线 `lineWidth = 1 / dpr`。
+**renderFullPattern options**: `{ indices, gridWidth, gridHeight, colors, materialList, totalCount, canvas, ctx, cellSize? }`
+
+**完整图纸布局**: 标题区 → 四周数字标尺 (1-indexed, 每5格标注) → 网格区 (色块+色号, 每10格加粗线) → 底部材料清单 ([色块][色号][×数量])。
+
+**DPR 处理**: `canvas.width = cw * dpr`, `ctx.scale(dpr, dpr)`, 网格线 `lineWidth = 1 / dpr`。导出固定 dpr=2。
 
 ---
 
@@ -492,3 +500,4 @@ cloudfunctions/pattern-service/
 | 日期 | 变更内容 |
 |------|---------|
 | 2026-05-12 | 初始版本: D1-D8 完成后的完整 Spec, 含 D9-D14 接口预定义 |
+| 2026-05-12 | 非正方形支持 + PNG透明→H1 + renderFullPattern 完整图纸导出 |

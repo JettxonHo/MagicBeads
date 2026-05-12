@@ -16,6 +16,7 @@
 
 import { rgbToLab } from './color-space.js'
 import { deltaEFlat } from './ciede2000.js'
+import mardColorsData from '../data/mard-colors.json'
 
 /**
  * @typedef {Object} ColorItem
@@ -85,10 +86,8 @@ class ColorMatcher {
    * @returns {Promise<ColorItem[]>}
    */
   async _loadBuiltin(brandId) {
-    // UniApp 支持 import 动态 JSON
-    const mardColors = require('../data/mard-colors.json')
     if (brandId === 'mard') {
-      return mardColors
+      return mardColorsData
     }
     throw new Error(`Unknown color card: ${brandId}. Available: mard`)
   }

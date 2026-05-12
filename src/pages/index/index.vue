@@ -24,10 +24,10 @@
     <!-- 尺寸选择器 -->
     <view class="size-card">
       <view class="size-header">
-        <text class="size-label">图纸尺寸</text>
+        <text class="size-label">图纸尺寸（最长边）</text>
         <view class="size-value-badge">
           <text class="size-value">{{ gridSize }}</text>
-          <text class="size-unit">x{{ gridSize }}</text>
+          <text class="size-unit">格</text>
         </view>
       </view>
       <slider

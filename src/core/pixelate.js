@@ -1,77 +1,114 @@
 /**
  * pixelate.js — 图片像素化处理
  *
- * 将图片缩放到 N×N 网格并提取每个像素的 RGB 值。
- * 输出扁平数组 [R1,G1,B1, R2,G2,B2, ...] 供 ColorMatcher.matchBatch 消费。
+ * 支持非正方形图片：最长边 = gridSize，短边按比例缩放。
+ * 支持 PNG 透明度检测：alpha < 128 的像素替换为 H1。
  *
- * 在微信小程序中使用 uni.canvasToTempFilePath + Canvas 2D API。
- * 注意: 本模块依赖 uni.* API，不属于 src/core/ 纯算法层。
- * 但为了保持调用链简洁，将 Canvas 像素提取逻辑集中在此。
+ * 依赖 uni.* Canvas API，不属于 src/core/ 纯算法层。
  */
 
 /**
  * 像素化图片
- *
- * 流程:
- * 1. 获取图片原始尺寸
- * 2. 创建离屏 Canvas，绘制为 N×N
- * 3. 提取每个像素 RGB
- * 4. 返回扁平 RGB 数组 + 宽高
- *
- * @param {string} imagePath - 图片临时路径
- * @param {number} gridSize - 目标网格尺寸 (N×N)
- * @param {object} canvas - Canvas 实例 (通过 uni.createOffscreenCanvas 或模板 ref)
- * @param {object} ctx - Canvas 2D 上下文
- * @returns {Promise<{rgbFlat: Uint8Array, width: number, height: number}>}
  */
 export function pixelate(imagePath, gridSize, canvas, ctx) {
   return new Promise((resolve, reject) => {
     const img = canvas.createImage()
+
+    const timeout = setTimeout(() => {
+      reject(new Error('图片加载超时'))
+    }, 10000)
+
     img.onload = () => {
-      const w = gridSize
-      const h = gridSize
+      clearTimeout(timeout)
+      const origW = img.width
+      const origH = img.height
+
+      if (!origW || !origH) {
+        reject(new Error('图片尺寸为0'))
+        return
+      }
+
+      // 保持宽高比: 最长边 = gridSize
+      let w, h
+      if (origW >= origH) {
+        w = gridSize
+        h = Math.max(1, Math.round(gridSize * origH / origW))
+      } else {
+        h = gridSize
+        w = Math.max(1, Math.round(gridSize * origW / origH))
+      }
 
       canvas.width = w
       canvas.height = h
 
-      // 关闭抗锯齿以获得精确像素采样
       ctx.imageSmoothingEnabled = true
       ctx.imageSmoothingQuality = 'medium'
       ctx.drawImage(img, 0, 0, w, h)
 
       const imageData = ctx.getImageData(0, 0, w, h)
-      const pixels = imageData.data // Uint8ClampedArray [R,G,B,A, R,G,B,A, ...]
+      const pixels = imageData.data
       const pixelCount = w * h
 
-      // 提取 RGB (跳过 Alpha 通道) 为扁平数组
-      const rgbFlat = new Uint8Array(pixelCount * 3)
-      for (let i = 0, j = 0; i < pixelCount; i++) {
-        const offset = i * 4
-        rgbFlat[j++] = pixels[offset]     // R
-        rgbFlat[j++] = pixels[offset + 1] // G
-        rgbFlat[j++] = pixels[offset + 2] // B
+      const rgbaFlat = new Uint8Array(pixelCount * 4)
+      for (let i = 0; i < pixelCount * 4; i++) {
+        rgbaFlat[i] = pixels[i]
       }
 
-      resolve({ rgbFlat, width: w, height: h })
+      resolve({ rgbaFlat, width: w, height: h })
     }
-    img.onerror = (err) => reject(new Error('图片加载失败: ' + err))
+    img.onerror = (err) => {
+      clearTimeout(timeout)
+      reject(new Error('图片加载失败: ' + err))
+    }
     img.src = imagePath
   })
 }
 
 /**
- * 处理流水线: 像素化 + 颜色匹配
- *
- * @param {string} imagePath - 图片路径
- * @param {number} gridSize - 网格尺寸
- * @param {object} canvas - Canvas 实例
- * @param {object} ctx - Canvas 上下文
- * @param {import('./color-matcher.js').ColorMatcher} matcher - 已加载的匹配器
- * @returns {Promise<{indices: Int32Array, width: number, height: number}>}
+ * 处理流水线: 像素化 + 透明检测 + 颜色匹配
  */
 export async function processImage(imagePath, gridSize, canvas, ctx, matcher) {
-  const { rgbFlat, width, height } = await pixelate(imagePath, gridSize, canvas, ctx)
+  const { rgbaFlat, width, height } = await pixelate(imagePath, gridSize, canvas, ctx)
   const pixelCount = width * height
-  const indices = matcher.matchBatch(rgbFlat, pixelCount)
+
+  // 找 H1 索引
+  const h1Index = matcher._colors.findIndex(c => c.code === 'H1')
+  const h1 = h1Index === -1 ? 0 : h1Index
+
+  // 分离透明/不透明像素
+  const opaqueRgbFlat = new Uint8Array(pixelCount * 3)
+  const opaqueMap = new Int32Array(pixelCount)
+  let opaqueCount = 0
+
+  for (let p = 0; p < pixelCount; p++) {
+    const alpha = rgbaFlat[p * 4 + 3]
+    if (alpha < 128) {
+      opaqueMap[p] = -1
+    } else {
+      opaqueMap[p] = opaqueCount
+      const off = opaqueCount * 3
+      opaqueRgbFlat[off] = rgbaFlat[p * 4]
+      opaqueRgbFlat[off + 1] = rgbaFlat[p * 4 + 1]
+      opaqueRgbFlat[off + 2] = rgbaFlat[p * 4 + 2]
+      opaqueCount++
+    }
+  }
+
+  // 批量匹配不透明像素
+  const opaqueIndices = opaqueCount > 0
+    ? matcher.matchBatch(opaqueRgbFlat, opaqueCount)
+    : new Int32Array(0)
+
+  // 组装结果
+  const indices = new Int32Array(pixelCount)
+  let oi = 0
+  for (let p = 0; p < pixelCount; p++) {
+    if (opaqueMap[p] === -1) {
+      indices[p] = h1
+    } else {
+      indices[p] = opaqueIndices[oi++]
+    }
+  }
+
   return { indices, width, height }
 }

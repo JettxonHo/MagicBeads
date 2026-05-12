@@ -44,7 +44,9 @@
 </template>
 
 <script setup>
-import { ref, computed, nextTick, onMounted } from 'vue'
+import { ref, computed, nextTick, onMounted, getCurrentInstance, watch } from 'vue'
+
+const instance = getCurrentInstance()
 
 const props = defineProps({
   canvasId: { type: String, default: 'gridCanvas' },
@@ -56,6 +58,44 @@ const scale = ref(1)
 const translateX = ref(0)
 const translateY = ref(0)
 const showHint = ref(true)
+
+// Canvas 尺寸变化时自动 fit-to-screen
+watch(() => [props.canvasWidth, props.canvasHeight], () => {
+  // 延迟执行，避免页面生命周期冲突
+  setTimeout(() => fitToScreen(), 50)
+}, { immediate: false })
+
+function getWindowSize() {
+  try {
+    if (typeof wx !== 'undefined' && wx.getWindowInfo) {
+      const info = wx.getWindowInfo()
+      return { width: info.windowWidth, height: info.windowHeight }
+    }
+  } catch {}
+  const sysInfo = uni.getSystemInfoSync()
+  return { width: sysInfo.windowWidth, height: sysInfo.windowHeight }
+}
+
+function fitToScreen() {
+  const { width: viewW, height: rawH } = getWindowSize()
+  const viewH = rawH - 100
+  const cw = props.canvasWidth
+  const ch = props.canvasHeight
+
+  if (cw <= 0 || ch <= 0) return
+
+  // 计算适配缩放比，留 16px 边距
+  const fitScale = Math.min(
+    (viewW - 32) / cw,
+    (viewH - 32) / ch,
+    1 // 不放大超过原始尺寸
+  )
+
+  scale.value = fitScale
+  // 居中
+  translateX.value = (viewW - cw * fitScale) / 2
+  translateY.value = Math.max(16, (viewH - ch * fitScale) / 2)
+}
 
 const zoomPercent = computed(() => {
   return Math.round(((scale.value - 0.2) / 4.8) * 100)
@@ -144,7 +184,7 @@ function zoomOut() {
 }
 
 function animateZoom(newScale) {
-  const containerW = uni.getSystemInfoSync().windowWidth
+  const { width: containerW } = getWindowSize()
   const anchorX = containerW / 2
   const anchorY = 250
   const scaleRatio = newScale / scale.value
@@ -155,7 +195,7 @@ function animateZoom(newScale) {
 
 function getCanvasNode() {
   return new Promise((resolve, reject) => {
-    const query = uni.createSelectorQuery().in(getCurrentInstance())
+    const query = uni.createSelectorQuery().in(instance)
     query
       .select(`#${props.canvasId}`)
       .fields({ node: true, size: true })

@@ -261,3 +261,83 @@ Pinia gridData → renderColorGrid/renderCodeGrid → Canvas 2D
 
 ### 其他更新
 - `pages.json` tabBar 选中色更新为 `#09090B`（匹配设计系统）
+
+---
+
+## D8+: 业务逻辑重设计 — 非正方形 + 透明 + 完整图纸导出 ✅
+**日期**: 2026-05-12
+**状态**: 已完成
+
+### 变更概述
+1. 非正方形图片支持 (最长边 = gridSize, 短边按比例)
+2. PNG 透明底 → H1 (纯白 #FDFBFF)，计入材料清单
+3. 显示/保存分离：App 内只渲染彩色预览，保存导出完整图纸
+
+### 完整图纸布局算法 (renderFullPattern)
+
+```
+┌────────────────────────────────────────────┐
+│  标题区 (60px)                              │
+│  "MagicBeads 拼豆图纸"                      │
+│  {W}×{H} | {N}色 | {M}颗拼豆               │
+├────────────────────────────────────────────┤
+│  上标尺 (32px) — 数字 1,2,3...连续标注       │
+├────┬───────────────────────────────┬───────┤
+│左  │                               │右     │
+│标  │  网格区 (色块 + 色号)          │标     │
+│尺  │  每10格加粗深色线              │尺     │
+│32px│  cellSize >= 30px             │32px   │
+│    │                               │       │
+├────┴───────────────────────────────┴───────┤
+│  下标尺 (32px)                              │
+├────────────────────────────────────────────┤
+│  材料清单 — 动态高度 (矩阵排版)              │
+│  每行 10 项: [色块][色号][×数量]             │
+│  总行数 = ceil(颜色数 / 10)                  │
+│  清单高度 = 总行数 × 32px + 44px             │
+├────────────────────────────────────────────┤
+│  安全底边距 (100px)                          │
+└────────────────────────────────────────────┘
+```
+
+### 布局计算公式
+```
+cs = min(30, floor((4096 - overhead) / gridSize))  // 自适应 cellSize
+cs = max(cs, 10)                                     // 最小可读性
+dpr = (W*2 <= 4096 && H*2 <= 4096) ? 2 : 1          // 超限降 dpr
+
+清单:
+  lCols = 10
+  lRows = ceil(materialList.length / lCols)
+  lH = lRows * 32 + 44
+
+总尺寸:
+  W = pad(28) + ruler(32) + gridW*cs + ruler(32) + pad(28)
+  H = pad + titleH(60) + ruler + gridH*cs + ruler + 24 + lH + 100(安全边距)
+```
+
+### 尺寸自适应策略
+| 网格尺寸 | cellSize | Canvas CSS | dpr | 导出像素 |
+|----------|----------|-----------|-----|---------|
+| 20×20 | 30 | ~740×900 | 2 | 1480×1800 |
+| 50×50 | 30 | ~1640×1800 | 2 | 3280×3600 |
+| 100×100 | 18 | ~1940×2080 | 2 | 3880×4160 |
+| 200×200 | 10 | ~2100×2260 | 1 | 2100×2260 |
+
+### 修改文件
+| 文件 | 变更 |
+|------|------|
+| `pixelate.js` | RGBA 提取 + 非正方形 + 透明→H1 |
+| `render.js` | 新增 renderFullPattern(), 自适应 cellSize/dpr |
+| `result.vue` | 离屏 Canvas 导出完整图纸, 显示/保存分离 |
+| `index.vue` | 尺寸标签 "最长边" + 单位 "格" |
+| `GridViewer` | getSystemInfoSync → getWindowInfo 消除弃用警告 |
+
+### 修复的错误
+| Error | Resolution |
+|-------|------------|
+| `console.time is not a function` | 微信小程序真机不支持，移除所有 console.time/timeEnd |
+| Canvas 节点获取失败 | `createSelectorQuery().in(instance.proxy \|\| instance)` |
+| canvasToTempFilePath native buffer exceed size limit | 自适应 cellSize + 超限时降 dpr=1 |
+| wx.getSystemInfoSync deprecated | 优先 wx.getWindowInfo()，fallback uni.getSystemInfoSync() |
+

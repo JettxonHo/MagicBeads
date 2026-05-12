@@ -1,52 +1,45 @@
 /**
  * render.js — 图纸 Canvas 渲染引擎
  *
- * 负责将匹配结果渲染为彩色网格图和色号标注图。
- * 支持高清屏 DPR 适配，避免网格线过细或文字模糊。
+ * 三种渲染模式:
+ * 1. renderColorGrid — App 内彩色预览 (轻量)
+ * 2. renderCodeGrid   — App 内色号网格 (色块 + 色号文字)
+ * 3. renderFullPattern — 完整图纸导出 (标题 + 标尺 + 网格 + 材料清单)
  *
- * 导出为临时文件路径供保存/分享使用。
+ * 支持 DPR 适配，保证高清屏网格线/文字清晰。
  */
 
 const GRID_LINE_COLOR = '#CCCCCC'
-const CODE_FONT_RATIO = 0.45
+const CODE_FONT_RATIO = 0.38
 
-/**
- * 获取设备像素比
- * 小程序中通过 uni.getSystemInfoSync 获取
- */
 function getDpr() {
   try {
-    return uni.getSystemInfoSync().pixelRatio || 1
+    if (typeof wx !== 'undefined' && wx.getWindowInfo) {
+      return wx.getWindowInfo().pixelRatio || 1
+    }
+    if (typeof uni !== 'undefined' && uni.getWindowInfo) {
+      return uni.getWindowInfo().pixelRatio || 1
+    }
+    return 1
   } catch {
     return 1
   }
 }
 
-/**
- * 计算合适的单元格尺寸 (CSS 像素)
- * @param {number} gridWidth
- * @param {number} gridHeight
- * @param {number} maxCanvasSize - Canvas 最大 CSS 边长 (px)
- * @returns {number} cellSize (CSS px)
- */
 function calcCellSize(gridWidth, gridHeight, maxCanvasSize) {
   const maxDim = Math.max(gridWidth, gridHeight)
   return Math.max(1, Math.floor(maxCanvasSize / maxDim))
 }
 
+function hexLuminance(hex) {
+  const r = parseInt(hex.slice(1, 3), 16)
+  const g = parseInt(hex.slice(3, 5), 16)
+  const b = parseInt(hex.slice(5, 7), 16)
+  return 0.299 * r + 0.587 * g + 0.114 * b
+}
+
 /**
- * 渲染彩色网格
- *
- * @param {object} options
- * @param {Int32Array} options.indices
- * @param {number} options.gridWidth
- * @param {number} options.gridHeight
- * @param {Array} options.colors
- * @param {object} options.canvas
- * @param {object} options.ctx
- * @param {number} [options.cellSize]
- * @param {boolean} [options.showGrid=true]
- * @returns {{ canvasWidth: number, canvasHeight: number, cellSize: number }}
+ * 渲染彩色网格 (App 内轻量预览)
  */
 export function renderColorGrid({
   indices,
@@ -63,11 +56,8 @@ export function renderColorGrid({
   const cw = gridWidth * cs
   const ch = gridHeight * cs
 
-  // Canvas 物理像素 = CSS 像素 × dpr
   canvas.width = cw * dpr
   canvas.height = ch * dpr
-
-  // 缩放上下文以匹配 DPR
   ctx.scale(dpr, dpr)
 
   ctx.fillStyle = '#FFFFFF'
@@ -83,16 +73,10 @@ export function renderColorGrid({
 
   if (showGrid && cs >= 4) {
     ctx.strokeStyle = GRID_LINE_COLOR
-    ctx.lineWidth = 1 / dpr // 1 物理像素宽的线
+    ctx.lineWidth = 1 / dpr
     ctx.beginPath()
-    for (let x = 0; x <= cw; x += cs) {
-      ctx.moveTo(x, 0)
-      ctx.lineTo(x, ch)
-    }
-    for (let y = 0; y <= ch; y += cs) {
-      ctx.moveTo(0, y)
-      ctx.lineTo(cw, y)
-    }
+    for (let x = 0; x <= cw; x += cs) { ctx.moveTo(x, 0); ctx.lineTo(x, ch); }
+    for (let y = 0; y <= ch; y += cs) { ctx.moveTo(0, y); ctx.lineTo(cw, y); }
     ctx.stroke()
   }
 
@@ -145,14 +129,8 @@ export function renderCodeGrid({
     ctx.strokeStyle = GRID_LINE_COLOR
     ctx.lineWidth = 1 / dpr
     ctx.beginPath()
-    for (let x = 0; x <= cw; x += cs) {
-      ctx.moveTo(x, 0)
-      ctx.lineTo(x, ch)
-    }
-    for (let y = 0; y <= ch; y += cs) {
-      ctx.moveTo(0, y)
-      ctx.lineTo(cw, y)
-    }
+    for (let x = 0; x <= cw; x += cs) { ctx.moveTo(x, 0); ctx.lineTo(x, ch); }
+    for (let y = 0; y <= ch; y += cs) { ctx.moveTo(0, y); ctx.lineTo(cw, y); }
     ctx.stroke()
   }
 
@@ -182,9 +160,239 @@ export function renderCodeGrid({
 }
 
 /**
+ * 渲染完整图纸 (保存导出用)
+ *
+ * 布局: 标题 → 四周连续标尺(1,2,3...) → 网格(色块+色号+10格加粗线) → 底部材料清单(矩阵)
+ *
+ * 自适应策略:
+ * - cellSize 默认 30px, 大网格自动缩小
+ * - dpr=2, 超过 4096px 降为 1
+ * - 材料清单动态高度, 每行 10 项
+ * - 底部 100px 安全边距
+ */
+export function renderFullPattern({
+  indices,
+  gridWidth,
+  gridHeight,
+  colors,
+  materialList,
+  totalCount,
+  canvas,
+  ctx,
+  cellSize
+}) {
+  const MAX_DIM = 4096
+  const RULER = 32
+  const PAD = 28
+  const TITLE_H = 60
+  const SAFE_BOTTOM = 100
+
+  // ── 自适应 cellSize ──
+  const extraH = PAD + TITLE_H + RULER * 2 + SAFE_BOTTOM + 200 // 200 = 分割线+标题+估算图例头
+  const extraW = PAD * 2 + RULER * 2
+  const maxCsByW = Math.floor((MAX_DIM - extraW) / gridWidth)
+  const maxCsByH = Math.floor((MAX_DIM - extraH) / gridHeight)
+
+  let cs = cellSize || 30
+  cs = Math.min(cs, maxCsByW, maxCsByH)
+  cs = Math.max(cs, 10)
+
+  const gpW = gridWidth * cs
+  const gpH = gridHeight * cs
+
+  // ── 材料清单动态计算 ──
+  const lCols = 10
+  const lCellW = Math.max(90, Math.floor((gpW + RULER * 2) / lCols))
+  const lCellH = 32
+  const lRows = Math.ceil(materialList.length / lCols)
+  const lTitleH = 36
+  const lH = lTitleH + lRows * lCellH
+
+  // ── 总尺寸 ──
+  const W = PAD + RULER + gpW + RULER + PAD
+  const H = PAD + TITLE_H + RULER + gpH + RULER + 20 + lH + SAFE_BOTTOM
+
+  // dpr: 超限降为 1
+  const dpr = (W * 2 <= MAX_DIM && H * 2 <= MAX_DIM) ? 2 : 1
+
+  canvas.width = W * dpr
+  canvas.height = H * dpr
+  ctx.scale(dpr, dpr)
+
+  // 白底
+  ctx.fillStyle = '#FFFFFF'
+  ctx.fillRect(0, 0, W, H)
+
+  // 关键坐标
+  const gL = PAD + RULER
+  const gT = PAD + TITLE_H + RULER
+  const gR = gL + gpW
+  const gB = gT + gpH
+
+  // ══════════ 标题区 ══════════
+  ctx.fillStyle = '#09090B'
+  ctx.font = 'bold 18px sans-serif'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'top'
+  ctx.fillText('MagicBeads 拼豆图纸', PAD, PAD)
+
+  ctx.fillStyle = '#71717A'
+  ctx.font = '13px sans-serif'
+  ctx.fillText(
+    `${gridWidth} × ${gridHeight}  |  ${materialList.length} 色  |  ${totalCount} 颗拼豆`,
+    PAD, PAD + 26
+  )
+
+  ctx.strokeStyle = '#D4D4D8'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(PAD, PAD + TITLE_H - 6)
+  ctx.lineTo(W - PAD, PAD + TITLE_H - 6)
+  ctx.stroke()
+
+  // ══════════ 标尺区 ══════════
+  ctx.fillStyle = '#F8F8FA'
+  ctx.fillRect(gL, gT - RULER, gpW, RULER) // 上
+  ctx.fillRect(gL, gB, gpW, RULER)          // 下
+  ctx.fillRect(gL - RULER, gT, RULER, gpH)  // 左
+  ctx.fillRect(gR, gT, RULER, gpH)           // 右
+
+  // 标尺数字 — 从 1 开始连续标注
+  const rulerFontSize = cs >= 20 ? 9 : 7
+  ctx.fillStyle = '#3F3F46'
+  ctx.font = `${rulerFontSize}px sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+
+  for (let x = 0; x < gridWidth; x++) {
+    const n = x + 1
+    const cx = gL + x * cs + cs / 2
+    ctx.fillText(n, cx, gT - RULER / 2)  // 上
+    ctx.fillText(n, cx, gB + RULER / 2)  // 下
+  }
+  for (let y = 0; y < gridHeight; y++) {
+    const n = y + 1
+    const cy = gT + y * cs + cs / 2
+    ctx.fillText(n, gL - RULER / 2, cy)  // 左
+    ctx.fillText(n, gR + RULER / 2, cy)  // 右
+  }
+
+  // 标尺刻度线
+  ctx.strokeStyle = '#A1A1AA'
+  for (let x = 0; x <= gridWidth; x++) {
+    const bold = x % 10 === 0
+    ctx.lineWidth = bold ? 1 : 0.5
+    const tl = bold ? 10 : 4
+    ctx.beginPath(); ctx.moveTo(gL + x * cs, gT - 2); ctx.lineTo(gL + x * cs, gT - 2 - tl); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(gL + x * cs, gB + 2); ctx.lineTo(gL + x * cs, gB + 2 + tl); ctx.stroke()
+  }
+  for (let y = 0; y <= gridHeight; y++) {
+    const bold = y % 10 === 0
+    ctx.lineWidth = bold ? 1 : 0.5
+    const tl = bold ? 10 : 4
+    ctx.beginPath(); ctx.moveTo(gL - 2, gT + y * cs); ctx.lineTo(gL - 2 - tl, gT + y * cs); ctx.stroke()
+    ctx.beginPath(); ctx.moveTo(gR + 2, gT + y * cs); ctx.lineTo(gR + 2 + tl, gT + y * cs); ctx.stroke()
+  }
+
+  // ══════════ 网格区: 色块 + 色号 ══════════
+  const codeFontSize = Math.max(8, Math.floor(cs * CODE_FONT_RATIO))
+  ctx.font = `bold ${codeFontSize}px sans-serif`
+  ctx.textAlign = 'center'
+  ctx.textBaseline = 'middle'
+
+  for (let y = 0; y < gridHeight; y++) {
+    for (let x = 0; x < gridWidth; x++) {
+      const idx = indices[y * gridWidth + x]
+      const cx = gL + x * cs
+      const cy = gT + y * cs
+
+      // 色块
+      ctx.fillStyle = colors[idx].hex
+      ctx.fillRect(cx, cy, cs, cs)
+
+      // 色号文字 (深底白字, 浅底黑字)
+      const lum = hexLuminance(colors[idx].hex)
+      ctx.fillStyle = lum < 128 ? 'rgba(255,255,255,0.9)' : 'rgba(0,0,0,0.55)'
+      ctx.fillText(colors[idx].code, cx + cs / 2, cy + cs / 2)
+    }
+  }
+
+  // ══════════ 网格线: 普通 + 每10格加粗 ══════════
+  for (let x = 0; x <= gridWidth; x++) {
+    const bold = x % 10 === 0
+    ctx.strokeStyle = bold ? '#52525B' : '#C4C4C8'
+    ctx.lineWidth = bold ? 1.8 : 0.5
+    ctx.beginPath()
+    ctx.moveTo(gL + x * cs, gT)
+    ctx.lineTo(gL + x * cs, gB)
+    ctx.stroke()
+  }
+  for (let y = 0; y <= gridHeight; y++) {
+    const bold = y % 10 === 0
+    ctx.strokeStyle = bold ? '#52525B' : '#C4C4C8'
+    ctx.lineWidth = bold ? 1.8 : 0.5
+    ctx.beginPath()
+    ctx.moveTo(gL, gT + y * cs)
+    ctx.lineTo(gR, gT + y * cs)
+    ctx.stroke()
+  }
+
+  // 外边框
+  ctx.strokeStyle = '#3F3F46'
+  ctx.lineWidth = 2
+  ctx.strokeRect(gL, gT, gpW, gpH)
+
+  // ══════════ 底部材料清单 (动态高度, 矩阵排版) ══════════
+  const lsY = gB + RULER + 18
+  ctx.strokeStyle = '#D4D4D8'
+  ctx.lineWidth = 1
+  ctx.beginPath()
+  ctx.moveTo(PAD, lsY)
+  ctx.lineTo(W - PAD, lsY)
+  ctx.stroke()
+
+  ctx.fillStyle = '#3F3F46'
+  ctx.font = 'bold 12px sans-serif'
+  ctx.textAlign = 'left'
+  ctx.textBaseline = 'top'
+  ctx.fillText('材料清单', PAD, lsY + 8)
+
+  const loY = lsY + lTitleH
+  const loX = (W - lCols * lCellW) / 2
+
+  ctx.font = 'bold 10px sans-serif'
+  ctx.textBaseline = 'middle'
+
+  materialList.forEach((item, i) => {
+    const col = i % lCols
+    const row = Math.floor(i / lCols)
+    const lx = loX + col * lCellW
+    const ly = loY + row * lCellH
+
+    // 色块
+    ctx.fillStyle = item.hex
+    ctx.fillRect(lx, ly + 7, 14, 14)
+    ctx.strokeStyle = '#D4D4D8'
+    ctx.lineWidth = 0.5
+    ctx.strokeRect(lx, ly + 7, 14, 14)
+
+    // 色号
+    ctx.fillStyle = '#09090B'
+    ctx.textAlign = 'left'
+    ctx.fillText(item.code, lx + 18, ly + 14)
+
+    // 数量
+    ctx.fillStyle = '#71717A'
+    ctx.font = '10px sans-serif'
+    ctx.fillText('×' + item.count, lx + 44, ly + 14)
+    ctx.font = 'bold 10px sans-serif'
+  })
+
+  return { canvasWidth: W, canvasHeight: H }
+}
+
+/**
  * 将 Canvas 导出为临时图片路径
- * @param {object} canvas
- * @returns {Promise<string>}
  */
 export function canvasToTempFile(canvas) {
   return new Promise((resolve, reject) => {

@@ -13,7 +13,7 @@
       </view>
     </view>
 
-    <!-- 彩色网格 / 色号网格 -->
+    <!-- 彩色网格 -->
     <GridViewer
       v-if="activeTab !== 'material'"
       ref="viewerRef"
@@ -30,24 +30,28 @@
 
     <!-- 底部操作栏 -->
     <view class="bottom-bar">
-      <button class="bar-btn primary" @tap="saveToAlbum">
-        <text class="bar-btn-text">保存到相册</text>
+      <button class="bar-btn primary" @tap="saveToAlbum" :disabled="saving">
+        <text class="bar-btn-text">{{ saving ? '生成中...' : '保存到相册' }}</text>
       </button>
       <button class="bar-btn secondary" open-type="share">
         <text class="bar-btn-text dark">分享</text>
       </button>
     </view>
+
+    <!-- 离屏 Canvas 用于完整图纸导出 -->
+    <canvas type="2d" id="exportCanvas" style="position:fixed;left:-9999px;width:1px;height:1px;"></canvas>
   </view>
 </template>
 
 <script setup>
-import { ref, onMounted, nextTick } from 'vue'
+import { ref, onMounted, nextTick, getCurrentInstance } from 'vue'
 import { usePatternStore } from '@/store/pattern'
 import { ColorMatcher } from '@/core/color-matcher'
-import { renderColorGrid, renderCodeGrid, canvasToTempFile } from '@/core/render'
+import { renderColorGrid, renderCodeGrid, renderFullPattern, canvasToTempFile } from '@/core/render'
 import GridViewer from '@/components/GridViewer/index.vue'
 import MaterialList from '@/components/MaterialList/index.vue'
 
+const instance = getCurrentInstance()
 const patternStore = usePatternStore()
 
 const tabs = [
@@ -60,9 +64,9 @@ const activeTab = ref('color')
 const viewerRef = ref(null)
 const canvasWidth = ref(300)
 const canvasHeight = ref(300)
+const saving = ref(false)
 
 const matcher = new ColorMatcher()
-
 const canvasId = ref('colorCanvas')
 
 function switchTab(key) {
@@ -101,14 +105,34 @@ async function renderCurrentGrid() {
 }
 
 async function saveToAlbum() {
-  try {
-    if (!viewerRef.value) return
+  if (saving.value) return
+  saving.value = true
 
-    // 先检查相册权限
+  try {
     const authResult = await checkAlbumAuth()
     if (!authResult) return
 
-    const { canvas } = await viewerRef.value.getCanvasNode()
+    const grid = patternStore.gridData
+    if (!grid) return
+
+    const { indices, width, height } = grid
+    const colors = matcher._colors
+    if (!colors.length) return
+
+    // 获取离屏 Canvas 用于导出
+    const { canvas, ctx } = await getExportCanvas()
+
+    renderFullPattern({
+      indices,
+      gridWidth: width,
+      gridHeight: height,
+      colors,
+      materialList: patternStore.materialList,
+      totalCount: patternStore.materialList.reduce((s, m) => s + m.count, 0),
+      canvas,
+      ctx
+    })
+
     const filePath = await canvasToTempFile(canvas)
 
     await new Promise((resolve, reject) => {
@@ -122,13 +146,32 @@ async function saveToAlbum() {
     uni.showToast({ title: '已保存到相册', icon: 'success' })
   } catch (err) {
     console.error('保存失败:', err)
-    // 权限被拒 → 引导去设置页
     if (isAuthDeny(err)) {
       showAuthGuide()
     } else {
       uni.showToast({ title: '保存失败，请重试', icon: 'none' })
     }
+  } finally {
+    saving.value = false
   }
+}
+
+function getExportCanvas() {
+  return new Promise((resolve, reject) => {
+    const query = uni.createSelectorQuery().in(instance.proxy || instance)
+    query
+      .select('#exportCanvas')
+      .fields({ node: true, size: true })
+      .exec((res) => {
+        if (!res || !res[0] || !res[0].node) {
+          reject(new Error('导出 Canvas 节点获取失败'))
+          return
+        }
+        const canvas = res[0].node
+        const ctx = canvas.getContext('2d')
+        resolve({ canvas, ctx })
+      })
+  })
 }
 
 function checkAlbumAuth() {
@@ -136,7 +179,6 @@ function checkAlbumAuth() {
     uni.getSetting({
       success: (res) => {
         if (res.authSetting['scope.writePhotosAlbum'] === false) {
-          // 用户之前明确拒绝过，引导去设置
           showAuthGuide()
           resolve(false)
         } else {
@@ -164,11 +206,15 @@ function showAuthGuide() {
   })
 }
 
+const pageReady = ref(false)
+
 onMounted(async () => {
   await matcher.loadCard('mard')
-  nextTick(() => {
+  pageReady.value = true
+  // 延迟渲染，等待页面生命周期完成
+  setTimeout(() => {
     renderCurrentGrid()
-  })
+  }, 100)
 })
 </script>
 
@@ -240,12 +286,16 @@ onMounted(async () => {
   background: #09090B;
 }
 
+.bar-btn.primary[disabled] {
+  background: #52525B;
+}
+
 .bar-btn.secondary {
   background: #F4F4F5;
   border: 2rpx solid #E4E4E7;
 }
 
-.bar-btn:active {
+.bar-btn:active:not([disabled]) {
   opacity: 0.85;
 }
 
