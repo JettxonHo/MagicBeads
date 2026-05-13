@@ -740,3 +740,116 @@ grid-viewer (position: absolute, catch all touch)
 |------|------|
 | `GridViewer/index.vue` | 移除 zoom-bar/debug-bar/zoomPercent/zoomIn/zoomOut; 背景 #FAFAFA; 纯手势交互 |
 
+---
+
+## D9: 云端历史记录功能
+**日期**: 2026-05-13
+**状态**: 进行中
+
+### 技术架构
+
+#### 数据库表设计: `beads_history`
+
+```json
+{
+  "_id": "auto",
+  "_openid": "auto (云开发自动填充)",
+  "title": "20×20 拼豆图纸",
+  "createTime": 1715673600000,
+  "config": {
+    "gridWidth": 20,
+    "gridHeight": 20,
+    "colorCount": 8,
+    "totalCount": 400
+  },
+  "indices": [0, 5, 12, ...],
+  "materialList": [
+    { "code": "A1", "hex": "#FAF4C8", "count": 45 }
+  ]
+}
+```
+
+#### 持久化策略: 双层架构
+
+| 层级 | 存储 | 条件 |
+|------|------|------|
+| 主存储 | `uni.setStorageSync` (本地) | 始终可用，MVP 主力 |
+| 云存储 | `wx.cloud.database()` | 需 appid + 云环境，未来升级 |
+
+**设计原则**: history-service.js 对外暴露统一 API (`save/load/remove`)，内部先尝试云端，失败则回退本地存储。
+
+#### 本地存储结构
+
+```
+key: 'beads_history'
+value: [
+  {
+    id: 'local_${timestamp}',
+    title: '20×20 拼豆图纸',
+    createTime: 1715673600000,
+    config: { gridWidth, gridHeight, colorCount, totalCount },
+    indices: [...],
+    materialList: [...]
+  },
+  ...最多 50 条
+]
+```
+
+#### 核心模块
+
+| 模块 | 职责 |
+|------|------|
+| `src/services/history-service.js` | 统一 CRUD 接口，本地/云端双写 |
+| `src/store/pattern.js` | 新增 `loadFromHistory(data)` 方法 |
+| `src/App.vue` | `wx.cloud.init()` 云开发初始化 |
+| `src/pages/history/index.vue` | 历史列表页，展示 + 删除 + 跳转 |
+| `src/pages/result/index.vue` | 预览生成成功后自动存档 |
+
+#### 路由逻辑
+
+```
+历史列表 → 点击 item → uni.navigateTo('/pages/result/index?from=history&id=xxx')
+                     → result 页 onMounted 检测 query.from === 'history'
+                     → 从 store 加载数据，跳过 generatePreviews 重新渲染
+```
+
+#### 云端初始化 (App.vue)
+
+```js
+onLaunch() {
+  try {
+    if (typeof wx !== 'undefined' && wx.cloud) {
+      wx.cloud.init({ traceUser: true })
+      console.log('[Cloud] 初始化成功')
+    }
+  } catch (e) {
+    console.warn('[Cloud] 初始化失败，使用本地存储:', e.message)
+  }
+}
+```
+
+### 实现完成记录
+
+#### 新增/修改文件
+
+| 文件 | 操作 | 说明 |
+|------|------|------|
+| `src/services/history-service.js` | 新增 | 统一 CRUD 服务，本地存储主力 + 云端异步预留 |
+| `src/store/pattern.js` | 修改 | 新增 `fromHistory` 状态 + `loadFromHistory()` 方法 |
+| `src/App.vue` | 修改 | 添加 `wx.cloud.init()` 云开发初始化 |
+| `src/pages/result/index.vue` | 修改 | 预览生成后自动存档 `saveRecord()`，跳过历史记录 |
+| `src/pages/history/index.vue` | 重写 | 完整历史列表页，卡片式 UI，长按删除，点击查看 |
+
+#### 关键实现细节
+
+1. **自动存档**: `result/index.vue` 的 `generatePreviews()` 成功后调用 `autoSaveHistory()`，仅对新生成的图纸存档（`!patternStore.fromHistory`）
+2. **历史列表 UI**: 卡片布局，左侧颜色条预览（Top 5 色块）+ 尺寸徽章，右侧标题/色数/颗数/日期
+3. **时间格式化**: 相对时间（刚刚/N分钟前/N小时前/N天前），超过 7 天切换为绝对日期
+4. **路由**: history → `patternStore.loadFromHistory(item)` → `navigateTo('/pages/result/index?from=history')` → result 页从 store 读数据重新渲染
+5. **删除**: 长按卡片触发 `uni.showModal` 确认，确认后 `removeRecord()` 同步清理本地 + 异步清理云端
+
+#### 构建验证
+- `npm run build:mp-weixin` ✅ 编译通过
+- `dist/build/mp-weixin/services/history-service.js` ✅ 生成
+- `app.js` 中 `wx.cloud.init` ✅ 包含
+

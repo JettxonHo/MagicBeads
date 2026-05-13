@@ -60,6 +60,7 @@ import { onReady } from '@dcloudio/uni-app'
 import { usePatternStore } from '@/store/pattern'
 import { ColorMatcher } from '@/core/color-matcher'
 import { renderColorGrid, renderFullPattern, canvasToTempFile } from '@/core/render'
+import { saveRecord } from '@/services/history-service'
 import GridViewer from '@/components/GridViewer/index.vue'
 import MaterialList from '@/components/MaterialList/index.vue'
 
@@ -94,9 +95,11 @@ const currentPreviewInfo = computed(() => {
 })
 
 const matcher = new ColorMatcher()
+const cardLoaded = ref(false)
 
 onMounted(async () => {
   await matcher.loadCard('mard')
+  cardLoaded.value = true
 })
 
 onReady(() => {
@@ -170,6 +173,11 @@ async function generatePreviews() {
     }
 
     generating.value = false
+
+    // 自动存档到历史记录 (仅新生成的图纸)
+    if (!patternStore.fromHistory) {
+      autoSaveHistory(indices, width, height)
+    }
   } catch (err) {
     console.error('预览生成失败:', err)
     generating.value = false
@@ -179,6 +187,17 @@ async function generatePreviews() {
 
 function switchTab(key) {
   activeTab.value = key
+}
+
+function autoSaveHistory(indices, gridWidth, gridHeight) {
+  const totalCount = patternStore.materialList.reduce((s, m) => s + m.count, 0)
+  const colorCount = patternStore.materialList.length
+  saveRecord({
+    title: `${gridWidth}×${gridHeight} 拼豆图纸`,
+    config: { gridWidth, gridHeight, colorCount, totalCount },
+    indices: Array.from(indices),
+    materialList: patternStore.materialList
+  })
 }
 
 async function saveToAlbum() {

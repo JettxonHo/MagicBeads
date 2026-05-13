@@ -2,6 +2,14 @@
 export default {
   onLaunch() {
     console.log('MagicBeads App Launch')
+    try {
+      if (typeof wx !== 'undefined' && wx.cloud) {
+        wx.cloud.init({ env: 'cloud1-d6g1vphrqe92e71df', traceUser: true })
+        console.log('[Cloud] 初始化成功')
+      }
+    } catch (e) {
+      console.warn('[Cloud] 初始化失败，使用本地存储:', e.message)
+    }
   }
 }
 </script>

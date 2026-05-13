@@ -9,6 +9,7 @@ export const usePatternStore = defineStore('pattern', () => {
   const colorGridUrl = ref('')
   const codeGridUrl = ref('')
   const generating = ref(false)
+  const fromHistory = ref(false)
 
   function setSourceImage(path) {
     sourceImage.value = path
@@ -25,6 +26,20 @@ export const usePatternStore = defineStore('pattern', () => {
     codeGridUrl.value = data.codeGridUrl
   }
 
+  function loadFromHistory(record) {
+    sourceImage.value = ''
+    gridSize.value = record.config.gridWidth
+    gridData.value = {
+      indices: record.indices,
+      width: record.config.gridWidth,
+      height: record.config.gridHeight
+    }
+    materialList.value = record.materialList
+    colorGridUrl.value = ''
+    codeGridUrl.value = ''
+    fromHistory.value = true
+  }
+
   function reset() {
     sourceImage.value = ''
     gridSize.value = 20
@@ -32,6 +47,7 @@ export const usePatternStore = defineStore('pattern', () => {
     materialList.value = []
     colorGridUrl.value = ''
     codeGridUrl.value = ''
+    fromHistory.value = false
   }
 
   return {
@@ -42,9 +58,11 @@ export const usePatternStore = defineStore('pattern', () => {
     colorGridUrl,
     codeGridUrl,
     generating,
+    fromHistory,
     setSourceImage,
     setGridSize,
     setResult,
+    loadFromHistory,
     reset
   }
 })
