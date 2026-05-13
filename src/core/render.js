@@ -369,25 +369,25 @@ export function renderFullPattern({
     const lx = loX + col * lCellW
     const ly = loY + row * lCellH
 
-    // 色块 28×28, 垂直居中于 40px 行高
+    // 色块 32×32, 垂直居中于 40px 行高 (DPR=2 下 64 物理像素)
     ctx.fillStyle = item.hex
-    ctx.fillRect(lx + 4, ly + 6, 28, 28)
+    ctx.fillRect(lx + 4, ly + 4, 32, 32)
     ctx.strokeStyle = '#D4D4D8'
     ctx.lineWidth = 0.5
-    ctx.strokeRect(lx + 4, ly + 6, 28, 28)
+    ctx.strokeRect(lx + 4, ly + 4, 32, 32)
 
-    // 色号 (加粗, 垂直居中于色块中线)
+    // 色号 (加粗, 垂直居中于行高中线)
     ctx.fillStyle = '#09090B'
     ctx.textAlign = 'left'
     ctx.textBaseline = 'middle'
     ctx.font = 'bold 13px sans-serif'
-    ctx.fillText(item.code, lx + 38, ly + 20)
+    ctx.fillText(item.code, lx + 42, ly + 20)
 
     // 数量 (色号右侧, 紧随)
     const codeWidth = ctx.measureText(item.code).width
     ctx.fillStyle = '#71717A'
     ctx.font = '12px sans-serif'
-    ctx.fillText('×' + item.count, lx + 38 + codeWidth + 6, ly + 20)
+    ctx.fillText('×' + item.count, lx + 42 + codeWidth + 6, ly + 20)
   })
 
   return { canvasWidth: W, canvasHeight: H }

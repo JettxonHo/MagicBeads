@@ -621,3 +621,122 @@ Tab 切换:
 | `result/index.vue` | `generatePreviews` 中 codeUrl 改用 `renderFullPattern(cellSize=20)`；import 移除 `renderCodeGrid` |
 | `development_log.md` | 本节 |
 
+---
+
+## D9d: 预览状态解耦 + 清单色块升级 ✅
+**日期**: 2026-05-13
+**状态**: 已完成
+
+### 最终方案: 双预览信息对象 + 组件 Key 强制刷新
+
+```js
+// 旧: 共用宽高 ref，Tab 切换时比例错乱
+const colorUrl = ref('')
+const codeUrl = ref('')
+const previewWidth = ref(300)
+const previewHeight = ref(300)
+
+// 新: 各自独立，切换瞬间定位
+const colorPreviewInfo = ref({ url: '', width: 300, height: 300 })
+const codePreviewInfo = ref({ url: '', width: 300, height: 300 })
+const currentPreviewInfo = computed(() =>
+  activeTab.value === 'code' ? codePreviewInfo.value : colorPreviewInfo.value
+)
+```
+
+### 清单色块升级
+- 色块: 28×28 → **32×32** CSS 像素 (DPR=2 下 64 物理像素，满足 ≥60px 要求)
+- 色块垂直居中: `(40-32)/2 = 4px` 上下 padding
+- 文字起点: `lx + 42` (4px padding + 32px block + 6px gap)
+- 独立于网格 cellSize，任意图纸尺寸下保持可读
+
+### 交互润色
+- Loading 文案: "图纸生成中..." → "正在生成专业图纸..."
+- `renderCodeGrid` 已从 import 中移除，页面无冗余引用
+
+### 修改文件
+| 文件 | 变更 |
+|------|------|
+| `result/index.vue` | 双 Info 对象解耦; Loading 文案; 移除 renderCodeGrid import |
+| `render.js` | 清单色块 28→32; 文字偏移 38→42 |
+| `development_log.md` | 本节 |
+
+---
+
+## D9e: GridViewer 手势处理器重写 ✅
+**日期**: 2026-05-13
+**状态**: 进行中
+
+### Bug 根因
+1. **`catchtouchmove` 与 `@touchmove.stop.prevent` 冲突** — 原生 `catchtouchmove` 在事件到达 Vue handler 前拦截，`onTouchMove` 可能根本不触发
+2. **`onTouchEnd()` 无 `e` 参数** — 从双指→单指过渡时，未重新锚定剩余手指坐标，导致下次 move 用过期坐标产生跳跃
+
+### 手势状态机
+```
+触摸开始 (touchstart):
+  ├─ 1指 → isDragging=true, 记录 panStartXY + panStartTXY
+  └─ 2指 → isPinching=true, 记录 pinchStartDist/Scale/CX/CY/TX/TY
+
+触摸移动 (touchmove):
+  ├─ 2指 && isPinching → 缩放计算 (以 pinchCenter 为锚点)
+  └─ 1指 && isDragging && !isPinching → 平移计算 (delta from panStart)
+
+触摸结束 (touchend):
+  ├─ 剩余1指 → isPinching→false, isDragging→true, 用剩余手指重新锚定 panStart
+  └─ 0指 → 全部重置, 执行 clampToBounds()
+
+边界检测 (clampToBounds):
+  图片 < 视口 → 居中
+  图片 > 视口 → translateX ∈ [vw - sw, 0], translateY ∈ [vh - sh, 0]
+```
+
+### 性能优化
+- `transform: translate3d()` 强制 GPU 合成层
+- `will-change: transform` 保留
+- 移除冗余 `catchtouchmove`，仅保留 `@touchmove.stop.prevent`
+- Tab 切换时 `:key` 强制重建 → 状态自动重置 → `fitToScreen()` 居中
+
+### 修改文件
+| 文件 | 变更 |
+|------|------|
+| `GridViewer/index.vue` | 移除 catchtouchmove; 重写触摸状态机; 新增 clampToBounds; translate3d |
+
+---
+
+## D9f: 手势方案定型 + 视觉纯净度清理 ✅
+**日期**: 2026-05-13
+**状态**: 已完成
+
+### 最终手势交互方案
+- **单指拖动**: 增量 delta `tx += cx - lastX`，实时累加
+- **双指缩放**: `Math.hypot` 计算指距，`scale *= dist / lastDist`
+- **双指→单指过渡**: `onTouchEnd` 中用剩余手指重锚定 `lastX/Y`
+- **全事件接管**: `@touch*.stop` 编译为 `catch*`，完全阻断冒泡
+- **坐标**: `clientX/clientY`
+
+### 移除的组件
+| 移除项 | 原因 |
+|--------|------|
+| zoom-bar (缩放滑块+按钮) | 手势已完全替代按钮操作 |
+| debug-bar (绿色状态文本) | 调试用，手势已验证通过 |
+| zoomIn/zoomOut 函数 | 随 zoom-bar 移除 |
+| zoomPercent 计算 | 随 zoom-bar 移除 |
+
+### 视觉优化
+- GridViewer 背景: `#E8ECF0` → `#FAFAFA` (与 result 页面一致，图片"漂浮"效果)
+- Tab 切换: `:key="currentPreviewInfo.url"` 强制重建 → scale/tx/ty 全部重置 → `fitToScreen()` 居中
+- 高度分配: `.viewer-wrap { flex: 1 }` 撑满 Tab 栏与底部操作栏之间的全部空间
+
+### 最终 GridViewer 结构
+```
+grid-viewer (position: absolute, catch all touch)
+  grid-content (will-change: transform, translate3d + scale)
+    image (explicit width/height)
+  drag-hint (3s 后消失)
+```
+
+### 修改文件
+| 文件 | 变更 |
+|------|------|
+| `GridViewer/index.vue` | 移除 zoom-bar/debug-bar/zoomPercent/zoomIn/zoomOut; 背景 #FAFAFA; 纯手势交互 |
+

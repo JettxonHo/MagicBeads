@@ -15,19 +15,19 @@
 
     <!-- 加载状态 -->
     <view v-if="generating" class="loading-area">
-      <text class="loading-text">图纸生成中...</text>
+      <text class="loading-text">正在生成专业图纸...</text>
     </view>
 
     <!-- 彩色/色号预览: 用原生 view 包裹解决自定义组件 flex 隔离问题 -->
     <view
-      v-if="activeTab !== 'material' && !generating && currentPreviewUrl"
+      v-if="activeTab !== 'material' && !generating && currentPreviewInfo.url"
       class="viewer-wrap"
     >
       <GridViewer
-        :key="currentPreviewUrl"
-        :image-url="currentPreviewUrl"
-        :image-width="previewWidth"
-        :image-height="previewHeight"
+        :key="currentPreviewInfo.url"
+        :image-url="currentPreviewInfo.url"
+        :image-width="currentPreviewInfo.width"
+        :image-height="currentPreviewInfo.height"
       />
     </view>
 
@@ -86,13 +86,11 @@ const activeTab = ref('color')
 const saving = ref(false)
 const generating = ref(true)
 
-const colorUrl = ref('')
-const codeUrl = ref('')
-const previewWidth = ref(300)
-const previewHeight = ref(300)
+const colorPreviewInfo = ref({ url: '', width: 300, height: 300 })
+const codePreviewInfo = ref({ url: '', width: 300, height: 300 })
 
-const currentPreviewUrl = computed(() => {
-  return activeTab.value === 'code' ? codeUrl.value : colorUrl.value
+const currentPreviewInfo = computed(() => {
+  return activeTab.value === 'code' ? codePreviewInfo.value : colorPreviewInfo.value
 })
 
 const matcher = new ColorMatcher()
@@ -159,14 +157,19 @@ async function generatePreviews() {
       })
     )
 
-    // 一次性赋值
-    colorUrl.value = colorOut.url
-    codeUrl.value = codeOut.url
-    previewWidth.value = codeOut.result.canvasWidth
-    previewHeight.value = codeOut.result.canvasHeight
+    // 一次性赋值，各自独立宽高
+    colorPreviewInfo.value = {
+      url: colorOut.url,
+      width: colorOut.result.canvasWidth,
+      height: colorOut.result.canvasHeight
+    }
+    codePreviewInfo.value = {
+      url: codeOut.url,
+      width: codeOut.result.canvasWidth,
+      height: codeOut.result.canvasHeight
+    }
 
     generating.value = false
-    console.log('[预览] 已更新', { colorUrl: colorUrl.value, codeUrl: codeUrl.value })
   } catch (err) {
     console.error('预览生成失败:', err)
     generating.value = false

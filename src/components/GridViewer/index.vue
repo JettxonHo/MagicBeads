@@ -1,12 +1,10 @@
 <template>
   <view
     class="grid-viewer"
-    disable-scroll
-    @touchstart="onTouchStart"
-    @touchmove.stop.prevent="onTouchMove"
-    @touchend="onTouchEnd"
-    @touchcancel="onTouchEnd"
-    catchtouchmove
+    @touchstart.stop="onTouchStart"
+    @touchmove.stop="onTouchMove"
+    @touchend.stop="onTouchEnd"
+    @touchcancel.stop="onTouchEnd"
   >
     <view
       class="grid-content"
@@ -20,22 +18,6 @@
         @load="onImageLoad"
         @error="onImageError"
       />
-    </view>
-
-    <!-- 缩放控制栏 -->
-    <view class="zoom-bar">
-      <view class="zoom-btn" @tap="zoomOut">
-        <text class="zoom-icon">-</text>
-      </view>
-      <view class="zoom-track">
-        <view class="zoom-fill" :style="{ width: zoomPercent + '%' }"></view>
-      </view>
-      <view class="zoom-btn" @tap="zoomIn">
-        <text class="zoom-icon">+</text>
-      </view>
-      <view class="zoom-badge">
-        <text class="zoom-text">{{ Math.round(scale * 100) }}%</text>
-      </view>
     </view>
 
     <!-- 拖动提示 -->
@@ -55,144 +37,92 @@ const props = defineProps({
 })
 
 const scale = ref(1)
-const translateX = ref(0)
-const translateY = ref(0)
+const tx = ref(0)
+const ty = ref(0)
 const showHint = ref(true)
 
-function getWindowSize() {
+const MIN_SCALE = 0.5
+const MAX_SCALE = 10
+
+function getViewSize() {
   try {
     if (typeof wx !== 'undefined' && wx.getWindowInfo) {
-      const info = wx.getWindowInfo()
-      return { width: info.windowWidth, height: info.windowHeight }
+      const i = wx.getWindowInfo()
+      return { w: i.windowWidth, h: i.windowHeight - 100 }
     }
   } catch {}
-  const sysInfo = uni.getSystemInfoSync()
-  return { width: sysInfo.windowWidth, height: sysInfo.windowHeight }
+  const s = uni.getSystemInfoSync()
+  return { w: s.windowWidth, h: s.windowHeight - 100 }
 }
 
 function fitToScreen() {
-  const { width: viewW, height: rawH } = getWindowSize()
-  const viewH = rawH - 100
-  const cw = props.imageWidth
-  const ch = props.imageHeight
+  const { w, h } = getViewSize()
+  const cw = props.imageWidth, ch = props.imageHeight
   if (cw <= 0 || ch <= 0) return
-
-  const fitScale = Math.min(
-    (viewW - 32) / cw,
-    (viewH - 32) / ch,
-    1
-  )
-  scale.value = fitScale
-  translateX.value = (viewW - cw * fitScale) / 2
-  translateY.value = Math.max(16, (viewH - ch * fitScale) / 2)
+  const s = Math.min((w - 32) / cw, (h - 32) / ch, 1)
+  scale.value = s
+  tx.value = (w - cw * s) / 2
+  ty.value = Math.max(16, (h - ch * s) / 2)
 }
 
-// 图片真正加载完成后再 fit
-function onImageLoad(e) {
-  console.log('[GridViewer] image loaded:', JSON.stringify(e.detail))
+function onImageLoad() {
   fitToScreen()
 }
 
 function onImageError(e) {
-  console.error('[GridViewer] image error:', JSON.stringify(e.detail))
+  console.error('[GV] error:', JSON.stringify(e.detail))
 }
 
 onMounted(() => {
-  // 如果 imageUrl 在 mount 时已存在，延迟执行一次 fit
-  if (props.imageUrl) {
-    setTimeout(() => fitToScreen(), 100)
-  }
-  setTimeout(() => { showHint.value = false }, 3000)
-})
-
-const zoomPercent = computed(() => {
-  return Math.round(((scale.value - 0.2) / 4.8) * 100)
+  if (props.imageUrl) setTimeout(fitToScreen, 100)
+  setTimeout(() => showHint.value = false, 3000)
 })
 
 const transformStyle = computed(() => ({
-  transform: `translate(${translateX.value}px, ${translateY.value}px) scale(${scale.value})`,
+  transform: `translate3d(${tx.value}px, ${ty.value}px, 0) scale(${scale.value})`,
   'transform-origin': '0 0'
 }))
 
-// --- 触摸手势 ---
-let touchStartDist = 0
-let touchStartScale = 1
-let touchStartX = 0
-let touchStartY = 0
-let touchStartTX = 0
-let touchStartTY = 0
-let isPinching = false
-
-function getTouchDist(touches) {
-  const dx = touches[0].x - touches[1].x
-  const dy = touches[0].y - touches[1].y
-  return Math.sqrt(dx * dx + dy * dy)
-}
-
-function getTouchCenter(touches) {
-  return {
-    x: (touches[0].x + touches[1].x) / 2,
-    y: (touches[0].y + touches[1].y) / 2
-  }
-}
+// ── Gesture: incremental delta ──
+let lastX = 0, lastY = 0, lastDist = 0
 
 function onTouchStart(e) {
   showHint.value = false
-  const touches = e.touches
-  if (touches.length === 2) {
-    isPinching = true
-    touchStartDist = getTouchDist(touches)
-    touchStartScale = scale.value
-    const center = getTouchCenter(touches)
-    touchStartX = center.x
-    touchStartY = center.y
-    touchStartTX = translateX.value
-    touchStartTY = translateY.value
-  } else if (touches.length === 1) {
-    isPinching = false
-    touchStartX = touches[0].x
-    touchStartY = touches[0].y
-    touchStartTX = translateX.value
-    touchStartTY = translateY.value
+  const t = e.touches
+  if (t.length === 2) {
+    lastDist = Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
+  } else if (t.length === 1) {
+    lastX = t[0].clientX
+    lastY = t[0].clientY
+    lastDist = 0
   }
 }
 
 function onTouchMove(e) {
-  const touches = e.touches
-  if (touches.length === 2 && isPinching) {
-    const dist = getTouchDist(touches)
-    const newScale = Math.max(0.2, Math.min(5, touchStartScale * (dist / touchStartDist)))
-    const center = getTouchCenter(touches)
-    const scaleRatio = newScale / touchStartScale
-    translateX.value = center.x - (center.x - touchStartTX) * scaleRatio
-    translateY.value = center.y - (center.y - touchStartTY) * scaleRatio
-    scale.value = newScale
-  } else if (touches.length === 1 && !isPinching) {
-    translateX.value = touchStartTX + (touches[0].x - touchStartX)
-    translateY.value = touchStartTY + (touches[0].y - touchStartY)
+  const t = e.touches
+  if (t.length === 1 && lastDist === 0) {
+    const cx = t[0].clientX, cy = t[0].clientY
+    tx.value += cx - lastX
+    ty.value += cy - lastY
+    lastX = cx
+    lastY = cy
+  } else if (t.length === 2) {
+    const dist = Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
+    if (lastDist > 0) {
+      scale.value = Math.max(MIN_SCALE, Math.min(MAX_SCALE, scale.value * (dist / lastDist)))
+    }
+    lastDist = dist
   }
 }
 
-function onTouchEnd() {
-  isPinching = false
-}
-
-function zoomIn() {
-  animateZoom(Math.min(5, scale.value + 0.3))
-}
-
-function zoomOut() {
-  animateZoom(Math.max(0.2, scale.value - 0.3))
-}
-
-function animateZoom(newScale) {
-  const { width: containerW } = getWindowSize()
-  const anchorX = containerW / 2
-  const anchorY = 250
-  const scaleRatio = newScale / scale.value
-  translateX.value = anchorX - (anchorX - translateX.value) * scaleRatio
-  translateY.value = anchorY - (anchorY - translateY.value) * scaleRatio
-  scale.value = newScale
+function onTouchEnd(e) {
+  if (e.touches.length === 1) {
+    lastX = e.touches[0].clientX
+    lastY = e.touches[0].clientY
+    lastDist = 0
+  } else {
+    lastDist = 0
+  }
 }
 </script>
 
@@ -204,7 +134,7 @@ function animateZoom(newScale) {
   right: 0;
   bottom: 0;
   overflow: hidden;
-  background: #E8ECF0;
+  background: #FAFAFA;
 }
 
 .grid-content {
@@ -218,78 +148,6 @@ function animateZoom(newScale) {
   display: block;
 }
 
-/* === 缩放控制栏 === */
-.zoom-bar {
-  position: absolute;
-  bottom: 24rpx;
-  left: 32rpx;
-  right: 32rpx;
-  display: flex;
-  align-items: center;
-  gap: 16rpx;
-  background: #FFFFFF;
-  border-radius: 16rpx;
-  padding: 12rpx 20rpx;
-  box-shadow: 0 4rpx 16rpx rgba(0, 0, 0, 0.1);
-  border: 2rpx solid #E4E4E7;
-}
-
-.zoom-btn {
-  width: 56rpx;
-  height: 56rpx;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background: #F4F4F5;
-  border-radius: 8rpx;
-}
-
-.zoom-btn:active {
-  background: #E4E4E7;
-}
-
-.zoom-icon {
-  font-size: 28rpx;
-  font-weight: 700;
-  color: #52525B;
-  line-height: 1;
-}
-
-.zoom-track {
-  flex: 1;
-  height: 8rpx;
-  background: #E4E4E7;
-  border-radius: 4rpx;
-  position: relative;
-  overflow: hidden;
-}
-
-.zoom-fill {
-  position: absolute;
-  left: 0;
-  top: 0;
-  height: 100%;
-  background: #EC4899;
-  border-radius: 4rpx;
-  transition: width 0.15s;
-}
-
-.zoom-badge {
-  min-width: 72rpx;
-  text-align: center;
-  background: #09090B;
-  padding: 4rpx 12rpx;
-  border-radius: 8rpx;
-}
-
-.zoom-text {
-  font-size: 20rpx;
-  font-weight: 700;
-  color: #FFFFFF;
-  font-variant-numeric: tabular-nums;
-}
-
-/* === 拖动提示 === */
 .drag-hint {
   position: absolute;
   top: 50%;
