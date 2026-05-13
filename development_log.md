@@ -378,3 +378,246 @@ dpr = (W*2 <= 4096 && H*2 <= 4096) ? 2 : 1          // 超限降 dpr
 |-------|------------|
 | Tab 彩色/色号预览白屏 | 预览降级: Canvas→Image，避免小程序 Canvas 2D 跨组件不稳定问题 |
 
+---
+
+## D9: Canvas→Image 降级 + CSS 布局修复 ✅
+**日期**: 2026-05-13
+**状态**: 已完成
+
+### 问题背景
+Canvas→Image 降级后，Console 正确输出了 tempFilePath (`wxfile://tmp_xxx.png`)，图片也成功 load (2997×4050)，但 GridViewer 依然白屏。只有一条绿色边框可见，说明组件渲染了但高度为 0。
+
+### 排查过程
+
+#### 第一阶段: Canvas 导出可靠性
+| 排查项 | 结果 |
+|--------|------|
+| 离屏 Canvas `display:none` 导致导出失败 | 改为 `position: fixed; left: -9999px;` 只偏移不隐藏 |
+| Canvas 2D 异步渲染，立即导出为空白 | 加 `waitForRender()` (80ms setTimeout) |
+| 两次 render 复用同一 Canvas 尺寸冲突 | 串行执行，每次 `renderAndExport()` 重新获取 Canvas 节点 |
+| 一次性更新响应式数据 | 两个 export 完成后再统一赋值 `colorUrl/codeUrl/previewWidth/previewHeight` |
+
+Console 确认 `[预览] 已更新` 和 `[GridViewer] image loaded` 均正确输出。
+
+#### 第二阶段: 图片路径与加载
+| 排查项 | 结果 |
+|--------|------|
+| `console.log(colorUrl)` | 输出 `wxfile://tmp_88d5a...png` ✓ |
+| `<image> @load` 回调 | `width:2997, height:4050` ✓ |
+| `<image> @error` 回调 | 未触发 ✓ |
+
+路径有效，图片加载成功。问题不在数据层。
+
+#### 第三阶段: CSS 布局 (最终根因)
+
+**根因**: 微信小程序自定义组件的 `flex: 1` 被 shadow boundary 隔离。
+
+```
+.page (flex column, height: windowHeight px)
+  └── <grid-viewer> (host 元素 — 无 flex 属性!)
+       └── <view class="grid-viewer"> (内部根 — 有 flex:1 但对 host 无效)
+```
+
+- `.page` 的 flex 容器看到的是 `<grid-viewer>` host 元素
+- host 元素没有 `flex: 1`（组件内部的 CSS 只作用于内部根 `<view>`）
+- host 元素高度为 0，内容被 `overflow: hidden` 裁剪
+- 之前的 Debug 图片能显示，因为它们是原生 `<image>` 标签直接放在 `.page` 内，不经过组件隔离
+
+**辅助原因**: `.page` 使用 `min-height: 100vh` 而非 `height`。CSS 规范中 `min-height` 不给子元素提供可用于 flex-grow 计算的确定高度。
+
+### 最终修复方案
+
+#### 1. 原生 `<view>` 包裹 (核心修复)
+```html
+<!-- result/index.vue -->
+<view class="viewer-wrap">   <!-- 原生 view, flex:1 直接生效 -->
+  <GridViewer ... />          <!-- 自定义组件, absolute 填满 wrapper -->
+</view>
+```
+
+```css
+.viewer-wrap {
+  flex: 1;            /* 原生 view 的 flex:1 不受组件隔离影响 */
+  position: relative; /* 为子组件的 absolute 定位提供上下文 */
+  overflow: hidden;
+}
+```
+
+```css
+/* GridViewer 组件内部 */
+.grid-viewer {
+  position: absolute;
+  top: 0; left: 0; right: 0; bottom: 0;  /* 填满 wrapper */
+  overflow: hidden;
+  background: #E8ECF0;
+}
+```
+
+#### 2. 确定页面高度
+```js
+const pageHeight = ref('100vh')
+try {
+  if (typeof wx !== 'undefined' && wx.getWindowInfo) {
+    pageHeight.value = wx.getWindowInfo().windowHeight + 'px'
+  }
+} catch {}
+```
+
+```html
+<view class="page" :style="{ height: pageHeight }">
+```
+
+CSS 移除 `min-height: 100vh`，改为 JS 设定 `windowHeight` px 的确定高度。
+
+#### 3. GridViewer 图片显式宽高
+```html
+<image
+  :src="imageUrl"
+  :style="{ width: imageWidth + 'px', height: imageHeight + 'px' }"
+/>
+```
+
+`mode="widthFix"` 已移除。在 `position: absolute` 容器内，`widthFix` 无宽度参考会坍塌。
+
+#### 4. `:key` 强制重建 + `@load` 回调
+```html
+<GridViewer :key="currentPreviewUrl" ... />
+```
+
+- `:key` 确保切换 Tab (URL 变化) 时组件完全重建
+- `@load` 回调中执行 `fitToScreen()`，使用图片实际加载后的时机
+- `onMounted` 中也调用 `fitToScreen()` 作为兜底
+
+#### 5. render.js 清单动态缩放
+```js
+// 旧: const lCols = 10 (固定 10 列)
+// 新: 每格约 1/15 总宽, 不小于 60px
+const lCellW = Math.max(60, Math.floor(W / 15))
+const lCols = Math.max(1, Math.floor((W - 2 * PAD) / lCellW))
+const lCellH = 36  // 旧 32
+```
+
+色块从 14×14 加大到 22×22，字号从 10px 加大到 12px。
+
+### 修改文件汇总
+| 文件 | 变更 |
+|------|------|
+| `result/index.vue` | `viewer-wrap` 原生包裹; `pageHeight` JS 计算; `v-if` + `:key`; 移除所有 DEBUG |
+| `GridViewer/index.vue` | `position: absolute` 填满父级; `<image>` 显式宽高 + `@load`/`@error`; 移除 `flex:1` 和 `mode="widthFix"` |
+| `render.js` | 清单单格 `max(60, W/15)` 动态列数; 色块 22×22; 字号 12/11px; 行高 36px |
+
+### 当前渲染架构
+```
+generatePreviews():
+  renderColorGrid  → canvasToTempFile → colorUrl
+  renderCodeGrid   → canvasToTempFile → codeUrl
+
+Tab 切换:
+  activeTab → currentPreviewUrl (computed) → GridViewer imageUrl
+
+保存:
+  renderFullPattern → canvasToTempFile → saveImageToPhotosAlbum
+
+布局:
+  .page (height: windowHeight, flex column)
+    .tab-bar
+    .viewer-wrap (flex:1, position:relative)
+      GridViewer (position:absolute, fill parent)
+        <image> (explicit width/height, @load → fitToScreen)
+    .bottom-bar
+```
+
+### 关键经验
+1. **微信小程序自定义组件的 CSS 不穿透 host 元素** — 组件内部的 `flex:1` 对外部 flex 容器无效，必须用原生元素包裹
+2. **`min-height` 不提供 flex-grow 计算所需的确定高度** — 必须用 `height` 或 JS 设定
+3. **`<image>` 在 `position: absolute` 容器内必须有显式宽高** — `widthFix` 模式无宽度参考时会坍塌
+4. **`canvasToTempFilePath` 需要等待 Canvas 异步渲染完成** — 80ms buffer
+5. **离屏 Canvas 不能用 `display:none`/`overflow:hidden` 隐藏** — 用 `position:fixed; left:-9999px`
+
+---
+
+## D9b: 高保真材料清单动态布局重构 ✅
+**日期**: 2026-05-13
+**状态**: 进行中
+
+### 目标
+重构 `renderFullPattern` 底部材料清单 (Legend) 的排版算法，使其在任意图纸尺寸下：
+- 水平撑满、间距均匀
+- 色块大而清晰 (28×28px)
+- 文字层级分明（色号加粗 + 数量）
+- 底部留足安全区
+
+### 动态布局算法
+
+```
+已知: W (图纸总宽度), PAD (边距=28), materialList (颜色数组)
+
+1. 可用宽度 = W - 2×PAD
+2. 单元格最小宽度 = 140px
+3. 列数 cols = floor(可用宽度 / 140)
+4. 实际单元格宽度 = floor(可用宽度 / cols)   ← 均分，自动撑满
+5. 行数 rows = ceil(materialList.length / cols)
+6. 每行高度 = 40px (28px色块 + 6px上下padding)
+7. 清单总高度 = 标题区(40px) + rows × 40px
+8. 安全区 = 160px (原图纸100px + 额外60px)
+
+坐标:
+  legendStartY = gridBottom + RULER + 18
+  分割线 @ legendStartY
+  "材料清单" 标题 @ legendStartY + 8
+  内容起始 @ legendStartY + lTitleH
+  每个单元格:
+    col = i % cols
+    row = floor(i / cols)
+    x = (W - cols × cellW) / 2 + col × cellW
+    y = contentStartY + row × cellH
+    色块 28×28 @ (x+4, y+6)
+    色号 bold 13px @ (x+36, y+20)   ← 垂直居中于色块
+    数量 12px @ (x+36+codeWidth+4, y+20)
+```
+
+### DPR 适配
+- Canvas 在函数开头 `ctx.scale(dpr, dpr)`
+- 所有坐标和字号在 CSS 像素空间计算，由 DPR 缩放保证导出清晰
+- 大图纸 (W×2 > 4096) 自动降 dpr=1，避免超出 Canvas 内存上限
+
+### 修改文件
+| 文件 | 变更 |
+|------|------|
+| `render.js` | 清单: min 140px 单元格 → 均分列数 → 28×28 色块 → bold 13px 色号 → 安全区 160px |
+| `development_log.md` | 本节 |
+
+---
+
+## D9c: 色号 Tab 与导出图纸视觉对齐 ✅
+**日期**: 2026-05-13
+**状态**: 进行中
+
+### 目标
+"色号"Tab 预览与"保存到相册"的图片视觉完全一致——包含标尺、色号、材料清单。
+彩色 Tab 保持轻量预览不变。
+
+### 方案
+```
+旧流程:
+  colorUrl ← renderColorGrid (轻量彩色网格)
+  codeUrl  ← renderCodeGrid  (仅色号网格，无标尺/清单)
+
+新流程:
+  colorUrl ← renderColorGrid   (不变)
+  codeUrl  ← renderFullPattern (cellSize=20，完整图纸含标尺+色号+清单)
+  保存    ← renderFullPattern (cellSize=30 默认，更高清)
+```
+
+### 关键决策
+- **复用 `renderFullPattern`**，传入 `cellSize: 20` 做预览，而非新建渲染函数
+- 预览 cellSize=20 比导出默认 30 小，减少渲染时间和 Canvas 内存
+- DPR 自动适配：小尺寸图纸用 dpr=2 保证清晰
+- `renderCodeGrid` 保留在 render.js 中但不再被页面引用
+
+### 修改文件
+| 文件 | 变更 |
+|------|------|
+| `result/index.vue` | `generatePreviews` 中 codeUrl 改用 `renderFullPattern(cellSize=20)`；import 移除 `renderCodeGrid` |
+| `development_log.md` | 本节 |
+

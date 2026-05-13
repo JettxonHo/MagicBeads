@@ -59,7 +59,7 @@ import { ref, computed, onMounted, getCurrentInstance } from 'vue'
 import { onReady } from '@dcloudio/uni-app'
 import { usePatternStore } from '@/store/pattern'
 import { ColorMatcher } from '@/core/color-matcher'
-import { renderColorGrid, renderCodeGrid, renderFullPattern, canvasToTempFile } from '@/core/render'
+import { renderColorGrid, renderFullPattern, canvasToTempFile } from '@/core/render'
 import GridViewer from '@/components/GridViewer/index.vue'
 import MaterialList from '@/components/MaterialList/index.vue'
 
@@ -149,15 +149,21 @@ async function generatePreviews() {
     const colorOut = await renderAndExport((canvas, ctx) =>
       renderColorGrid({ indices, gridWidth: width, gridHeight: height, colors, canvas, ctx })
     )
+
+    const totalCount = patternStore.materialList.reduce((s, m) => s + m.count, 0)
     const codeOut = await renderAndExport((canvas, ctx) =>
-      renderCodeGrid({ indices, gridWidth: width, gridHeight: height, colors, canvas, ctx })
+      renderFullPattern({
+        indices, gridWidth: width, gridHeight: height, colors,
+        materialList: patternStore.materialList, totalCount,
+        canvas, ctx, cellSize: 20
+      })
     )
 
     // 一次性赋值
     colorUrl.value = colorOut.url
     codeUrl.value = codeOut.url
-    previewWidth.value = colorOut.result.canvasWidth
-    previewHeight.value = colorOut.result.canvasHeight
+    previewWidth.value = codeOut.result.canvasWidth
+    previewHeight.value = codeOut.result.canvasHeight
 
     generating.value = false
     console.log('[预览] 已更新', { colorUrl: colorUrl.value, codeUrl: codeUrl.value })

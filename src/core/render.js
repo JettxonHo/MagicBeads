@@ -185,7 +185,7 @@ export function renderFullPattern({
   const RULER = 32
   const PAD = 28
   const TITLE_H = 60
-  const SAFE_BOTTOM = 100
+  const SAFE_BOTTOM = 160
 
   // ── 自适应 cellSize ──
   const extraH = PAD + TITLE_H + RULER * 2 + SAFE_BOTTOM + 200 // 200 = 分割线+标题+估算图例头
@@ -203,12 +203,14 @@ export function renderFullPattern({
   // ── 总宽度 (不含清单影响) ──
   const W = PAD + RULER + gpW + RULER + PAD
 
-  // ── 材料清单动态计算: 每格约 1/15 总宽, 不小于 60px ──
-  const lCellW = Math.max(60, Math.floor(W / 15))
-  const lCols = Math.max(1, Math.floor((W - 2 * PAD) / lCellW))
-  const lCellH = 36
+  // ── 材料清单动态计算: min 140px 单元格，均分撑满宽度 ──
+  const LEGEND_MIN_CELL_W = 140
+  const legendAvailW = W - 2 * PAD
+  const lCols = Math.max(1, Math.floor(legendAvailW / LEGEND_MIN_CELL_W))
+  const lCellW = Math.floor(legendAvailW / lCols)
+  const lCellH = 40
   const lRows = Math.ceil(materialList.length / lCols)
-  const lTitleH = 36
+  const lTitleH = 40
   const lH = lTitleH + lRows * lCellH
 
   const H = PAD + TITLE_H + RULER + gpH + RULER + 20 + lH + SAFE_BOTTOM
@@ -343,7 +345,7 @@ export function renderFullPattern({
   ctx.lineWidth = 2
   ctx.strokeRect(gL, gT, gpW, gpH)
 
-  // ══════════ 底部材料清单 (动态高度, 矩阵排版) ══════════
+  // ══════════ 底部材料清单 (动态栅格, min 140px 单元格均分) ══════════
   const lsY = gB + RULER + 18
   ctx.strokeStyle = '#D4D4D8'
   ctx.lineWidth = 1
@@ -353,16 +355,13 @@ export function renderFullPattern({
   ctx.stroke()
 
   ctx.fillStyle = '#3F3F46'
-  ctx.font = 'bold 12px sans-serif'
+  ctx.font = 'bold 13px sans-serif'
   ctx.textAlign = 'left'
   ctx.textBaseline = 'top'
-  ctx.fillText('材料清单', PAD, lsY + 8)
+  ctx.fillText('材料清单', PAD, lsY + 10)
 
   const loY = lsY + lTitleH
   const loX = (W - lCols * lCellW) / 2
-
-  ctx.font = 'bold 12px sans-serif'
-  ctx.textBaseline = 'middle'
 
   materialList.forEach((item, i) => {
     const col = i % lCols
@@ -370,23 +369,25 @@ export function renderFullPattern({
     const lx = loX + col * lCellW
     const ly = loY + row * lCellH
 
-    // 色块 22×22
+    // 色块 28×28, 垂直居中于 40px 行高
     ctx.fillStyle = item.hex
-    ctx.fillRect(lx + 2, ly + 7, 22, 22)
+    ctx.fillRect(lx + 4, ly + 6, 28, 28)
     ctx.strokeStyle = '#D4D4D8'
     ctx.lineWidth = 0.5
-    ctx.strokeRect(lx + 2, ly + 7, 22, 22)
+    ctx.strokeRect(lx + 4, ly + 6, 28, 28)
 
-    // 色号 (大字)
+    // 色号 (加粗, 垂直居中于色块中线)
     ctx.fillStyle = '#09090B'
     ctx.textAlign = 'left'
-    ctx.font = 'bold 12px sans-serif'
-    ctx.fillText(item.code, lx + 28, ly + 18)
+    ctx.textBaseline = 'middle'
+    ctx.font = 'bold 13px sans-serif'
+    ctx.fillText(item.code, lx + 38, ly + 20)
 
-    // 数量
+    // 数量 (色号右侧, 紧随)
+    const codeWidth = ctx.measureText(item.code).width
     ctx.fillStyle = '#71717A'
-    ctx.font = '11px sans-serif'
-    ctx.fillText('×' + item.count, lx + 58, ly + 18)
+    ctx.font = '12px sans-serif'
+    ctx.fillText('×' + item.count, lx + 38 + codeWidth + 6, ly + 20)
   })
 
   return { canvasWidth: W, canvasHeight: H }
