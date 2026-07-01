@@ -39,10 +39,26 @@
 
     <!-- 底部操作栏 -->
     <view class="bottom-bar">
-      <button class="bar-btn primary" @tap="saveToAlbum" :disabled="saving">
+      <button
+        v-if="isShareView"
+        class="bar-btn primary"
+        @tap="goCreate"
+      >
+        <text class="bar-btn-text">我也要做</text>
+      </button>
+      <button
+        v-else
+        class="bar-btn primary"
+        @tap="saveToAlbum"
+        :disabled="saving"
+      >
         <text class="bar-btn-text">{{ saving ? '保存中...' : '保存到相册' }}</text>
       </button>
-      <button class="bar-btn secondary" open-type="share">
+      <button
+        v-if="!isShareView"
+        class="bar-btn secondary"
+        open-type="share"
+      >
         <text class="bar-btn-text dark">分享</text>
       </button>
     </view>
@@ -56,11 +72,11 @@
 
 <script setup>
 import { ref, computed, onMounted, getCurrentInstance } from 'vue'
-import { onReady } from '@dcloudio/uni-app'
+import { onReady, onLoad, onShareAppMessage } from '@dcloudio/uni-app'
 import { usePatternStore } from '@/store/pattern'
 import { ColorMatcher } from '@/core/color-matcher'
 import { renderColorGrid, renderFullPattern, canvasToTempFile } from '@/core/render'
-import { saveRecord } from '@/services/history-service'
+import { saveRecord, ensureCloudId, getSharedPattern, uploadPreview, getPreviewId } from '@/services/history-service'
 import GridViewer from '@/components/GridViewer/index.vue'
 import MaterialList from '@/components/MaterialList/index.vue'
 
@@ -86,6 +102,7 @@ const tabs = [
 const activeTab = ref('color')
 const saving = ref(false)
 const generating = ref(true)
+const isShareView = ref(false)
 
 const colorPreviewInfo = ref({ url: '', width: 300, height: 300 })
 const codePreviewInfo = ref({ url: '', width: 300, height: 300 })
@@ -95,15 +112,65 @@ const currentPreviewInfo = computed(() => {
 })
 
 const matcher = new ColorMatcher()
-const cardLoaded = ref(false)
+const lastSavedLocalId = ref('')
 
 onMounted(async () => {
   await matcher.loadCard('mard')
-  cardLoaded.value = true
+})
+
+// ── 分享入口: 从分享链接加载 ──
+onLoad(async (query) => {
+  if (query && query.shareId) {
+    isShareView.value = true
+    generating.value = true
+    const data = await getSharedPattern(query.shareId)
+    if (data) {
+      patternStore.loadFromHistory({
+        config: data.config,
+        indices: data.indices,
+        materialList: data.materialList
+      })
+      patternStore.fromHistory = true
+    } else {
+      uni.showToast({ title: '图纸不存在或已被删除', icon: 'none' })
+      setTimeout(() => uni.switchTab({ url: '/pages/index/index' }), 1500)
+    }
+  }
 })
 
 onReady(() => {
   setTimeout(() => generatePreviews(), 300)
+})
+
+// ── 分享给好友 ──
+onShareAppMessage(async () => {
+  const grid = patternStore.gridData
+  if (!grid) {
+    return { title: 'MagicBeads 拼豆图纸', path: '/pages/index/index' }
+  }
+
+  const title = `这张 ${grid.width}×${grid.height} 的图纸太赞了，送给你！`
+
+  let sharePath = '/pages/index/index'
+  let imageUrl = colorPreviewInfo.value.url || ''
+
+  if (lastSavedLocalId.value) {
+    const cloudId = await ensureCloudId(lastSavedLocalId.value)
+    if (cloudId) {
+      sharePath = `/pages/result/index?shareId=${cloudId}`
+
+      // 优先用云存储 fileID (永久)，没有则上传
+      const existingPreview = getPreviewId(lastSavedLocalId.value)
+      if (existingPreview) {
+        imageUrl = existingPreview
+      } else if (colorPreviewInfo.value.url) {
+        const fileID = await uploadPreview(lastSavedLocalId.value, colorPreviewInfo.value.url)
+        if (fileID) imageUrl = fileID
+      }
+    }
+  }
+
+  return { title, path: sharePath, imageUrl }
 })
 
 function getOffscreenCanvas() {
@@ -192,12 +259,13 @@ function switchTab(key) {
 function autoSaveHistory(indices, gridWidth, gridHeight) {
   const totalCount = patternStore.materialList.reduce((s, m) => s + m.count, 0)
   const colorCount = patternStore.materialList.length
-  saveRecord({
+  const id = saveRecord({
     title: `${gridWidth}×${gridHeight} 拼豆图纸`,
     config: { gridWidth, gridHeight, colorCount, totalCount },
     indices: Array.from(indices),
     materialList: patternStore.materialList
   })
+  lastSavedLocalId.value = id
 }
 
 async function saveToAlbum() {
@@ -280,6 +348,26 @@ function showAuthGuide() {
       if (res.confirm) uni.openSetting()
     }
   })
+}
+
+function goCreate() {
+  const grid = patternStore.gridData
+  if (grid) {
+    const id = saveRecord({
+      title: `${grid.width}×${grid.height} 拼豆图纸`,
+      config: {
+        gridWidth: grid.width,
+        gridHeight: grid.height,
+        colorCount: patternStore.materialList.length,
+        totalCount: patternStore.materialList.reduce((s, m) => s + m.count, 0)
+      },
+      indices: Array.from(grid.indices),
+      materialList: patternStore.materialList
+    })
+    lastSavedLocalId.value = id
+  }
+  isShareView.value = false
+  uni.showToast({ title: '已收藏到我的图纸', icon: 'success' })
 }
 </script>
 

@@ -180,6 +180,9 @@ function findNearest(lab, labFlat, cardIndex) {
  * 直接接收 6 个数值参数，用于高频批量匹配
  */
 function deltaEFlat(L1, a1, b1, L2, a2, b2) {
+  // 内联版 — 与 deltaE 数学完全等价，仅省去数组解构以减少调用开销。
+  // 关键: h1p/h2p 必须先归一化到 [0,2π) 再用于 dhp/hpAvg 计算，
+  // 否则蓝色区域(色调角 atan2 返回负值)的 T/RT 加权会出错。
   const C1ab = Math.sqrt(a1 * a1 + b1 * b1)
   const C2ab = Math.sqrt(a2 * a2 + b2 * b2)
   const CabAvg = (C1ab + C2ab) * 0.5
@@ -192,47 +195,31 @@ function deltaEFlat(L1, a1, b1, L2, a2, b2) {
   const C1p = Math.sqrt(a1p * a1p + b1 * b1)
   const C2p = Math.sqrt(a2p * a2p + b2 * b2)
 
-  const h1p = Math.atan2(b1, a1p)
-  const h2p = Math.atan2(b2, a2p)
-  const h1p_norm = h1p < 0 ? h1p + 6.283185307179586 : h1p
-  const h2p_norm = h2p < 0 ? h2p + 6.283185307179586 : h2p
+  // 色调角归一化到 [0, 2π)
+  let h1p = Math.atan2(b1, a1p)
+  let h2p = Math.atan2(b2, a2p)
+  if (h1p < 0) h1p += 6.283185307179586
+  if (h2p < 0) h2p += 6.283185307179586
 
   const dLp = L2 - L1
   const dCp = C2p - C1p
 
   let dhp
-  const prodC = C1p * C2p
-  if (prodC === 0) {
-    dhp = 0
-  } else {
-    const diff = h2p_norm - h1p_norm
-    if (Math.abs(diff) <= Math.PI) {
-      dhp = diff
-    } else if (diff > Math.PI) {
-      dhp = diff - 6.283185307179586
-    } else {
-      dhp = diff + 6.283185307179586
-    }
-  }
+  if (C1p * C2p === 0) dhp = 0
+  else if (Math.abs(h2p - h1p) <= Math.PI) dhp = h2p - h1p
+  else if (h2p - h1p > Math.PI) dhp = h2p - h1p - 6.283185307179586
+  else dhp = h2p - h1p + 6.283185307179586
 
-  const dHp = 2.0 * Math.sqrt(prodC) * Math.sin(dhp * 0.5)
+  const dHp = 2.0 * Math.sqrt(C1p * C2p) * Math.sin(dhp * 0.5)
 
   const LpAvg = (L1 + L2) * 0.5
   const CpAvg = (C1p + C2p) * 0.5
 
   let hpAvg
-  if (prodC === 0) {
-    hpAvg = h1p_norm + h2p_norm
-  } else {
-    const diff = h1p_norm - h2p_norm
-    if (Math.abs(diff) <= Math.PI) {
-      hpAvg = (h1p_norm + h2p_norm) * 0.5
-    } else if (h1p_norm + h2p_norm < 6.283185307179586) {
-      hpAvg = (h1p_norm + h2p_norm + 6.283185307179586) * 0.5
-    } else {
-      hpAvg = (h1p_norm + h2p_norm - 6.283185307179586) * 0.5
-    }
-  }
+  if (C1p * C2p === 0) hpAvg = h1p + h2p
+  else if (Math.abs(h1p - h2p) <= Math.PI) hpAvg = (h1p + h2p) * 0.5
+  else if (h1p + h2p < 6.283185307179586) hpAvg = (h1p + h2p + 6.283185307179586) * 0.5
+  else hpAvg = (h1p + h2p - 6.283185307179586) * 0.5
 
   const hpAvgDeg = hpAvg * 57.29577951308232
   const T = 1.0
@@ -250,7 +237,8 @@ function deltaEFlat(L1, a1, b1, L2, a2, b2) {
   const RC = 2.0 * Math.sqrt(CpAvg7 / (CpAvg7 + pow25_7))
   const dDelta = hpAvgDeg - 275.0
   const dtheta = 30.0 * Math.exp(-(dDelta * dDelta) / 625.0)
-  const RT = -0.8417203539980632 * Math.sin(2.0 * dtheta * 0.017453292519943295) * RC
+  // RT = -sin(2·dθ) · RC，dθ 单位为度需转弧度。不可预提取 sin 常数。
+  const RT = -Math.sin(2.0 * dtheta * 0.017453292519943295) * RC
 
   const lTerm = dLp / SL
   const cTerm = dCp / SC

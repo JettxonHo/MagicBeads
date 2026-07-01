@@ -4,7 +4,8 @@ export default {
     console.log('MagicBeads App Launch')
     try {
       if (typeof wx !== 'undefined' && wx.cloud) {
-        wx.cloud.init({ env: 'cloud1-d6g1vphrqe92e71df', traceUser: true })
+        // 替换为你的云开发环境 ID（微信公众平台 → 云开发 → 设置）
+        wx.cloud.init({ env: 'YOUR_CLOUD_ENV_ID', traceUser: true })
         console.log('[Cloud] 初始化成功')
       }
     } catch (e) {

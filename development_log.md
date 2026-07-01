@@ -853,3 +853,172 @@ onLaunch() {
 - `dist/build/mp-weixin/services/history-service.js` ✅ 生成
 - `app.js` 中 `wx.cloud.init` ✅ 包含
 
+---
+
+## D10: 分享功能 + 云函数
+**日期**: 2026-05-13
+**状态**: 进行中
+
+### 技术方案
+
+#### 核心问题
+分享出去的图纸，接收者需要能看到。beads_history 集合权限为"仅创建者可读写"，接收者无法直接查云数据库。需要一个云函数（拥有 admin 权限）中转获取数据。
+
+#### 分享流程
+
+```
+分享者:
+  result 页 → 点击"分享" → onShareAppMessage() 触发
+    → 确保 cloudId 已绑定 (首次分享时调云函数 getCloudId)
+    → 返回 { title, path: '/pages/result/index?shareId=cloudId', imageUrl }
+
+接收者:
+  打开小程序 → result 页 onLoad 检测 query.shareId
+    → 调云函数 getPattern(shareId)
+    → 云函数 admin 权限读取 beads_history
+    → 返回 indices/materialList/config
+    → 前端加载渲染
+```
+
+#### 云函数设计: pattern-service
+
+```js
+// cloudfunctions/pattern-service/index.js
+exports.main = async (event, context) => {
+  const { action, data } = event
+  const db = wx.cloud.database()
+
+  switch (action) {
+    case 'getPattern':
+      // admin 权限读取任意记录
+      return await db.collection('beads_history').doc(data.id).get()
+
+    case 'saveAndGetId':
+      // 保存记录并返回云数据库 _id
+      return await db.collection('beads_history').add({ data: data.record })
+  }
+}
+```
+
+#### 数据模型扩展
+
+history-service.js 中 `tryCloudSave` 需要回填 cloudId：
+- 保存后拿到 `_id`
+- 存入本地记录的 `cloudId` 字段
+- 分享时使用 `cloudId` 而非 `local_xxx`
+
+#### result 页修改
+
+1. `onShareAppMessage` — 自定义分享卡片（标题、图片、路径）
+2. `onLoad` — 检测 `shareId` 参数，调云函数加载
+3. 分享入口不显示"保存到相册"（因为不是自己的图纸），改为"我也要做"按钮
+
+### 实现完成记录
+
+#### 新增/修改文件
+
+| 文件 | 操作 | 说明 |
+|------|------|------|
+| `cloudfunctions/pattern-service/index.js` | 新增 | 云函数，getPattern (admin读取) + saveAndGetId (保存返回_id) |
+| `cloudfunctions/pattern-service/package.json` | 新增 | wx-server-sdk ~2.6.3 |
+| `src/services/history-service.js` | 修改 | cloudId 回填逻辑，ensureCloudId()，getSharedPattern() |
+| `src/pages/result/index.vue` | 修改 | onShareAppMessage + onLoad(shareId) + isShareView 状态 |
+
+#### 关键实现细节
+
+1. **分享卡片**: `onShareAppMessage` 返回自定义标题、图片(彩色预览)、路径(含 shareId)
+2. **cloudId 获取**: 首次分享时调 `ensureCloudId(localId)` → 云函数 `saveAndGetId` → 回填到本地记录
+3. **分享入口**: `onLoad` 检测 `query.shareId` → 调 `getSharedPattern(shareId)` → 云函数 admin 权限读取 → 渲染
+4. **分享视图**: `isShareView=true` 时隐藏分享按钮，保存按钮变为"我也要做"（跳转首页）
+5. **云函数权限**: 云函数拥有 admin 权限，可跨用户读取 beads_history 集合
+
+#### 部署步骤
+
+1. 微信开发者工具中右键 `cloudfunctions/pattern-service` →「上传并部署：云端安装依赖」
+2. 等待部署完成（约 30 秒）
+3. 在模拟器/真机测试分享功能
+
+#### 构建验证
+- `npm run build:mp-weixin` ✅ 编译通过
+
+---
+
+## D11: 分享图片持久化 + 社交体验优化
+**日期**: 2026-05-13
+**状态**: 进行中
+
+### 云存储路径规划
+
+```
+cloud://cloud1-d6g1vphrqe92e71df/
+  └── previews/
+      └── {cloudId}.png      ← 彩色预览图
+```
+
+- 文件名: `{cloudId}.png`，与云数据库记录 ID 绑定
+- 存储在 `previews/` 目录下，便于批量管理
+- 返回的 `fileID` 存入 beads_history 的 `previewId` 字段
+
+### 幂等去重策略
+
+**方案**: 以 `createTime` 作为唯一键。
+
+1. `tryCloudSave` 先按 `createTime` 查询云端
+2. 已存在 → 直接拿回 `_id`，跳过写入
+3. 不存在 → `add` 新记录，返回 `_id`
+4. `ensureCloudId` 同理，避免重复上传
+
+### 数据模型扩展
+
+```json
+{
+  "_id": "auto",
+  "_openid": "auto",
+  "title": "20×20 拼豆图纸",
+  "createTime": 1715673600000,
+  "config": { ... },
+  "indices": [...],
+  "materialList": [...],
+  "previewId": "cloud://cloud1-xxx/previews/xxx.png"
+}
+```
+
+### 分享卡片优化
+
+| 字段 | 优化前 | 优化后 |
+|------|--------|--------|
+| title | `20×20 拼豆图纸 \| MagicBeads` | `这张 20×20 的图纸太赞了，送给你！` |
+| imageUrl | 临时文件路径 (会过期) | cloud fileID (永久) |
+| path | `/pages/result/index?shareId=xxx` | 不变 |
+
+### "我也要做" 闭环
+
+```
+点击"我也要做" → 将当前图纸存入本地历史
+               → isShareView = false
+               → 显示"保存到相册"+"分享"按钮
+               → 用户可直接保存或二次分享
+```
+
+### 实现完成记录
+
+#### 修改文件
+
+| 文件 | 操作 | 说明 |
+|------|------|------|
+| `src/services/history-service.js` | 重构 | uploadPreview, 幂等 tryCloudSave (先查再写), ensureCloudId 查询优先, getPreviewId |
+| `src/pages/result/index.vue` | 修改 | fileID 分享图, 社交文案, "我也要做"存入本地历史 |
+
+#### 关键实现细节
+
+1. **云存储上传**: `uploadPreview(localId, tempFilePath)` → `wx.cloud.uploadFile` → `previews/{cloudId}.png` → 返回 fileID
+2. **previewId 同步**: 上传成功后 `db.doc(cloudId).update({ previewId })` 写入云数据库
+3. **幂等去重**: `tryCloudSave` 先 `where({ createTime }).count()` → 已存在则拿回 `_id`，不存在才 `add`
+4. **ensureCloudId 同样幂等**: 先查云端 `where({ createTime })` → 有则拿回 `_id` + `previewId`
+5. **分享卡片**: `onShareAppMessage` 优先用 `getPreviewId()` → 没有则 `uploadPreview()` → 用 fileID 作为 imageUrl
+6. **社交文案**: `这张 ${width}×${height} 的图纸太赞了，送给你！`
+7. **"我也要做"**: `saveRecord()` 存入本地历史 → `isShareView = false` → 显示完整操作栏
+
+#### 构建验证
+- `npm run build:mp-weixin` ✅ 编译通过
+
